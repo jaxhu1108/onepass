@@ -93,7 +93,8 @@ jobs:
 
   macos:
     name: macOS .app bundle
-    runs-on: macos-latest
+    # 构建 universal 包（x86_64 + arm64）用 Intel runner：macos-latest（arm64）经常排队 15 分钟后因容量不足被取消
+    runs-on: macos-15-intel
     defaults:
       run:
         working-directory: windows
