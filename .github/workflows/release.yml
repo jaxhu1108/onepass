@@ -1,0 +1,337 @@
+name: Release (Windows + macOS)
+
+# 手动触发的双端发布流水线：
+#   windows job（windows-latest）→ cargo release + 图标/版本注入 + Inno Setup 安装包 + 便携版
+#   macos   job（macos-latest）  → cargo release + dist/OnePass.app(.zip)
+#   publish job（ubuntu-latest） → 校验版本号 → 创建标签 v<version> 并发布 GitHub Release
+#
+# 说明：
+# - 仅在 Actions 页手动 Run workflow 时运行（私有仓库 macOS runner 按 10 倍计费，不随 push 自动跑）；
+# - 单元测试由 ci.yml 的 push/PR 流程负责，本流程 Windows 端用 -SkipTests 加速；
+# - 版本号必须与 windows/Cargo.toml、installer/onepass.iss、scripts/build.ps1 中一致（发布前先提交改版）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号（不带 v 前缀，需与 Cargo.toml / onepass.iss / build.ps1 一致，如 2.4.0）"
+        required: true
+        default: "2.4.0"
+      prerelease:
+        description: "标记为预发布（Pre-release）"
+        type: boolean
+        default: false
+      draft:
+        description: "先创建为草稿（Draft），稍后手动发布"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Windows installer + portable
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-windows-${{ hashFiles('windows/Cargo.lock') }}
+          workspaces: windows -> target
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:LOCALAPPDATA}\Programs\Inno Setup 6\ISCC.exe"
+          if (Test-Path $iscc) { Write-Host "Inno Setup already present"; exit 0 }
+          choco install innosetup -y --no-progress
+
+      - name: Install resedit (tools)
+        working-directory: windows/tools
+        run: npm ci
+
+      - name: Build portable + installer
+        shell: pwsh
+        env:
+          NODE_PATH: ${{ github.workspace }}\windows\tools\node_modules
+          ONEPASS_UPDATE_LAN_BASE: ${{ secrets.ONEPASS_UPDATE_LAN_BASE }}
+          ONEPASS_UPDATE_PUBLIC_BASE: ${{ secrets.ONEPASS_UPDATE_PUBLIC_BASE }}
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -SkipTests
+
+      - name: Verify artifacts
+        shell: pwsh
+        run: |
+          $v = "${{ inputs.version }}"
+          if (-not (Test-Path "dist\onepass-portable.exe")) { throw "缺少 dist\onepass-portable.exe" }
+          if (-not (Test-Path "dist\OnePass-Setup-$v.exe")) { throw "缺少 dist\OnePass-Setup-$v.exe" }
+          Get-Item "dist\onepass-portable.exe", "dist\OnePass-Setup-$v.exe" | Select-Object Name, Length
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            windows/dist/onepass-portable.exe
+            windows/dist/OnePass-Setup-${{ inputs.version }}.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS .app bundle
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: windows
+    env:
+      # 可选：本机 scripts/macos-local-signing.sh 生成的免费自签名代码签名证书（base64 p12）
+      # 不配置也能构建（退回 ad-hoc 签名），只是每次更新版本后 macOS 会要求重新授权辅助功能
+      ONEPASS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+      ONEPASS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-macos-${{ hashFiles('windows/Cargo.lock') }}
+          workspaces: windows -> target
+
+      - name: Import self-signed signing identity (optional)
+        run: |
+          set -euo pipefail
+          if [ -z "${ONEPASS_CERT_P12:-}" ]; then
+            echo "未配置 MACOS_CERT_P12：本次构建使用 ad-hoc 签名（更新版本后 macOS 会要求重新授权辅助功能）"
+            exit 0
+          fi
+          KC="$RUNNER_TEMP/signing.keychain-db"
+          # openssl base64：macOS 自带，-A 忽略换行，兼容 BSD base64 没有 --decode 的情况
+          echo "$ONEPASS_CERT_P12" | openssl base64 -d -A > "$RUNNER_TEMP/identity.p12"
+          security create-keychain -p actions "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p actions "$KC"
+          security import "$RUNNER_TEMP/identity.p12" -k "$KC" -P "$ONEPASS_CERT_PASSWORD" \
+            -A -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k actions "$KC" >/dev/null
+          security list-keychain -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          # 取第一个代码签名身份的 SHA-1 指纹（行尾可能带 (invalid)，只取指纹部分）
+          hash="$(security find-identity -p codesigning "$KC" \
+            | sed -n 's/^[[:space:]]*[0-9]*) \([0-9A-F]\{40\}\).*/\1/p' | head -1)"
+          if [ -z "$hash" ]; then
+            echo "::error::导入 MACOS_CERT_P12 后未在钥匙串里找到可用的代码签名身份"
+            security find-identity -p codesigning "$KC" || true
+            exit 1
+          fi
+          echo "ONEPASS_SIGN_IDENTITY=$hash" >> "$GITHUB_ENV"
+          echo "已导入代码签名证书，指纹：$hash"
+          security find-identity -p codesigning "$KC" | head -3 || true
+
+      - name: Package OnePass.app (release)
+        env:
+          VERSION: ${{ inputs.version }}
+          ONEPASS_UPDATE_LAN_BASE: ${{ secrets.ONEPASS_UPDATE_LAN_BASE }}
+          ONEPASS_UPDATE_PUBLIC_BASE: ${{ secrets.ONEPASS_UPDATE_PUBLIC_BASE }}
+        run: |
+          node tools/gen_icon.cjs
+          chmod +x scripts/build-macos.sh
+          # --universal：Intel（x86_64）+ Apple Silicon（arm64）通用包
+          ./scripts/build-macos.sh --skip-tests --universal
+
+      - name: Verify artifacts
+        run: |
+          test -f dist/OnePass.app.zip
+          ls -lh dist/OnePass.app.zip
+          archs="$(lipo -archs dist/OnePass.app/Contents/MacOS/OnePass)"
+          echo "OnePass.app archs: $archs"
+          echo "$archs" | grep -q x86_64
+          echo "$archs" | grep -q arm64
+          # 签名校验：配置了自签名证书且未设为信任根时 codesign --verify 会报信任链错误，
+          # 这不影响 TCC 授权（只看标识符 + 证书），以 codesign -dv 的身份信息为准
+          if ! codesign --verify --deep --strict --verbose=2 dist/OnePass.app; then
+            echo "::warning::codesign --verify 未通过（自签名证书未设为信任根时属预期）"
+          fi
+          info="$(codesign -dv --verbose=2 dist/OnePass.app 2>&1)"
+          echo "$info" | grep -E '^(Identifier|Signature|Authority|TeamIdentifier)=' || true
+          echo "$info" | grep -q '^Identifier=com.onepass.desktop$'
+          if echo "$info" | grep -q '^Signature=adhoc$'; then
+            echo "::warning::本次为 ad-hoc 签名：更新版本后需重新授权辅助功能（未配置 MACOS_CERT_P12）"
+          else
+            echo "$info" | grep -q '^Authority='
+            echo "证书签名校验通过：同证书签名的后续版本会保留辅助功能授权"
+          fi
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: windows/dist/OnePass.app.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate version
+        shell: bash
+        run: |
+          set -euo pipefail
+          v="${{ inputs.version }}"
+          if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'; then
+            echo "非法版本号：$v（应形如 2.3.0）" >&2
+            exit 1
+          fi
+          cargo_toml_ver="$(sed -n 's/^version *= *"\(.*\)"/\1/p' windows/Cargo.toml | head -1)"
+          if [ "$cargo_toml_ver" != "$v" ]; then
+            echo "版本不一致：输入 $v，windows/Cargo.toml 为 $cargo_toml_ver（请先提交改版后再发布）" >&2
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
+            echo "标签 v$v 已存在，拒绝覆盖发布" >&2
+            exit 1
+          fi
+          echo "版本校验通过：v$v"
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp artifacts/release-windows/onepass-portable.exe release-assets/
+          cp "artifacts/release-windows/OnePass-Setup-${{ inputs.version }}.exe" release-assets/
+          cp artifacts/release-macos/OnePass.app.zip release-assets/
+          ls -lh release-assets/
+
+      - name: Upload to update server
+        shell: bash
+        env:
+          UPDATE_URL: ${{ secrets.UPDATE_SERVER_URL }}
+          UPDATE_USER: ${{ secrets.UPDATE_SERVER_USERNAME }}
+          UPDATE_PASS: ${{ secrets.UPDATE_SERVER_PASSWORD }}
+        run: |
+          set -euo pipefail
+          v="${{ inputs.version }}"
+          IFS=. read -r major minor patch <<<"$v"
+          patch="${patch%%[!0-9]*}"
+          vc=$((major * 10000 + minor * 100 + patch))
+          base="${UPDATE_URL%/}"
+          # 跨网连接可能被重置（curl 35/56 等），每个请求失败后间隔重试
+          retry() {
+            local n
+            for n in 1 2 3 4 5 6; do
+              if "$@"; then
+                return 0
+              fi
+              echo "请求失败（第 $n 次），8 秒后重试…" >&2
+              sleep 8
+            done
+            return 1
+          }
+          echo "登录更新服务器：$base"
+          login=$(retry curl -fsS --connect-timeout 20 --max-time 120 -X POST "$base/auth/login" \
+            -H 'Content-Type: application/json' \
+            --data "{\"username\":\"$UPDATE_USER\",\"password\":\"$UPDATE_PASS\"}") || {
+            echo "登录更新服务器失败" >&2
+            exit 1
+          }
+          token=$(printf '%s' "$login" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+          if [ -z "$token" ]; then
+            echo "登录更新服务器失败：$login" >&2
+            exit 1
+          fi
+          changelog="【v$v】更名为 OnePass（原 WinPass）：新的应用名、程序与安装包、数据目录（首次启动自动读取原 WinPass 配置）；新增桌面端两步验证（TOTP）。"
+          upload() {
+            local app="$1" file="$2" name="$3"
+            # 更新服务器只接受 .apk 后缀，上传时用 .apk 文件名
+            if retry curl -fsS --connect-timeout 20 --max-time 600 -X POST "$base/update/$app/upload" \
+              -H "Authorization: Bearer $token" \
+              -F "file=@$file;filename=$name" \
+              -F "versionCode=$vc" \
+              -F "versionName=$v" \
+              -F "updateType=normal" \
+              -F "changelog=$changelog"; then
+              echo
+              echo "已上传 $app <- $file"
+              return 0
+            fi
+            # 可能是上一次已上传成功但响应被重置：查询最新版本确认
+            local latest
+            latest=$(curl -fsS --connect-timeout 20 --max-time 60 "$base/update/$app/latest?currentVersionCode=$vc" || true)
+            if printf '%s' "$latest" | grep -q "\"versionCode\":$vc"; then
+              echo "更新服务器已有 $app v$vc（上传响应丢失，视为成功）"
+              return 0
+            fi
+            echo "上传 $app 失败" >&2
+            return 1
+          }
+          upload onepass_win_setup "release-assets/OnePass-Setup-$v.exe" "OnePass-Setup-$v.apk"
+          upload onepass_win_portable release-assets/onepass-portable.exe "onepass-portable.apk"
+          upload onepass_macos release-assets/OnePass.app.zip "OnePass.app.apk"
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="v${{ inputs.version }}"
+          FLAGS=()
+          [ "${{ inputs.prerelease }}" = "true" ] && FLAGS+=(--prerelease)
+          [ "${{ inputs.draft }}" = "true" ] && FLAGS+=(--draft)
+          cat > notes.md <<EOF
+          ## OnePass ${{ inputs.version }}
+
+          Windows / macOS 双端发布（Rust 一份源码构建）。
+
+          ### 下载
+          - **Windows 安装包**：\`OnePass-Setup-${{ inputs.version }}.exe\`（安装向导 / 桌面快捷方式 / 卸载入口）
+          - **Windows 便携版**：\`onepass-portable.exe\`（单文件，免安装）
+          - **macOS**：\`OnePass.app.zip\`（解压得到 OnePass.app；首次打开如被 Gatekeeper 拦截，请右键 → 打开，或执行 \`xattr -cr OnePass.app\`）
+
+          ### 本版要点
+          - **更名为 OnePass**：应用窗口、程序（`onepass.exe` / `OnePass.app`）、安装包与数据目录均改为 OnePass；首次启动会读取原 WinPass 的配置（保存后写到新目录）；原 WinPass 安装可手动卸载
+          - **公开源码仓库**：本仓库公开，更新服务器地址不再写进源码，改为发布流水线构建时注入
+          - **两步验证（TOTP）**：条目编辑区「两步验证（TOTP）」卡片实时显示当前验证码与刷新倒计时，一键复制；条目列表右键也可直接「复制验证码」
+            - 输入 Base32 密钥或 `otpauth://totp/…` 链接即可（默认掩码，可点眼睛查看）；支持 SHA-1 / SHA-256 / SHA-512、4–10 位、自定义周期，算法与 Google Authenticator 等验证器一致
+            - 自动识别 KeePass / KeePassXC 的 `otp` 字段与旧版 `TOTP Seed` / `TimeOtp-*` 字段（保存时迁移为 `otp`）；`otp` 字段随库加密并参与云同步条目级合并
+            - Auto-Type 占位符 `{TOTP}` / `{TIMEOTP}` 可把当前验证码输入到登录页的两步验证框
+          - 其余同 v2.3.11：应用内更新（设置 → 软件更新、启动时检查更新、工具栏与设置页提示、下载校验 SHA-256 后自动安装重启、发布流水线上传更新服务器）
+          - 其余同 v2.3.10：Windows 窗口按钮改为右上角 Windows 风格；macOS 使用系统原生标题栏与左上角交通灯；自动输入方案；界面自动跟随系统浅色 / 深色外观
+
+          完整说明见仓库 README 与 \`windows/README.md\`。
+          EOF
+          gh release create "$TAG" release-assets/* \
+            --target "$GITHUB_SHA" \
+            --title "OnePass ${{ inputs.version }}" \
+            --notes-file notes.md \
+            "${FLAGS[@]}"

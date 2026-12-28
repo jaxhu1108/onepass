@@ -1,0 +1,149 @@
+name: Cross-Platform Build
+
+# 验证 windows/ 下的 Rust 工程（OnePass）在 Windows 与 macOS 上都能编译并通过测试。
+#
+# 说明：windows/ 是 OnePass 的东西双端源码本体（Windows exe / 安装包 + macOS OnePass.app）；
+# 本流程只做编译、测试与产物上传，正式发版请手动触发 release.yml（双端产物 + GitHub Release）。
+#
+# 由于私有仓库的 macOS runner 按 10 倍计入 Actions 免费额度（2000 分钟/月），
+# macOS 任务只在手动触发（Actions 页 Run workflow）时运行；Windows 任务随 push / PR 运行。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "windows/src/**"
+      - "windows/scripts/**"
+      - "windows/tools/**"
+      - "windows/assets/**"
+      - "windows/installer/**"
+      - "windows/Cargo.toml"
+      - "windows/Cargo.lock"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    paths:
+      - "windows/src/**"
+      - "windows/scripts/**"
+      - "windows/tools/**"
+      - "windows/assets/**"
+      - "windows/installer/**"
+      - "windows/Cargo.toml"
+      - "windows/Cargo.lock"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows (MSVC)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-cargo-${{ hashFiles('windows/Cargo.lock') }}
+          workspaces: windows -> target
+
+      - name: Show environment
+        shell: bash
+        run: |
+          echo "os:     $(uname -a)"
+          echo "rustc:  $(rustc --version)"
+          echo "cargo:  $(cargo --version)"
+          echo "host:   $(rustc -vV | grep host)"
+
+      - name: Check (fast compile check)
+        run: cargo check --all-targets
+
+      - name: Build (release)
+        run: cargo build --release
+
+      - name: Test
+        run: cargo test --release
+
+      - name: Upload build artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: onepass-windows-msvc
+          path: windows/target/release/onepass.exe
+          retention-days: 7
+          if-no-files-found: error
+
+  macos:
+    name: macOS (Apple)
+    # 仅手动触发时运行，避免 push 时自动消耗 macOS runner 额度
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: windows
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-cargo-${{ hashFiles('windows/Cargo.lock') }}
+          workspaces: windows -> target
+
+      - name: Show environment
+        run: |
+          echo "os:     $(uname -a)"
+          echo "rustc:  $(rustc --version)"
+          echo "cargo:  $(cargo --version)"
+          echo "host:   $(rustc -vV | grep host)"
+
+      - name: Check (fast compile check)
+        run: cargo check --all-targets
+
+      # 打包脚本的运行时自检：用桩命令跑一遍，捕获 unbound variable
+      # 这类 `bash -n` 查不出、但真机上会直接失败的问题
+      - name: Lint build scripts (stubbed run)
+        run: |
+          bash -n scripts/build-macos.sh
+          bash -n scripts/macos-local-signing.sh
+          bash scripts/check-build-macos.sh
+
+      - name: Build (release)
+        run: cargo build --release
+
+      - name: Test
+        run: cargo test --release
+
+      # macOS 额外打包标准 .app bundle（双击即可启动）
+      - name: Package macOS .app bundle
+        if: success()
+        run: |
+          node tools/gen_icon.cjs
+          chmod +x scripts/build-macos.sh
+          ./scripts/build-macos.sh --skip-tests
+
+      - name: Upload build artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: onepass-macos
+          path: |
+            windows/target/release/onepass
+            windows/dist/OnePass.app.zip
+          retention-days: 7
+          if-no-files-found: error

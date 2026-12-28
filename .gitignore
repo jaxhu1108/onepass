@@ -1,0 +1,25 @@
+# ---- 通用 ----
+*.log
+*.tmp
+
+# 本地数据库与密钥文件，禁止入库
+*.kdbx
+*.kdbx.bak
+*.keyx
+*.key
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# WorkBuddy 本地工作区数据（记忆等）
+/.workbuddy/
+
+# 说明：
+#   windows/ 的 Rust / 安装包产物见 windows/.gitignore（target/、dist/、tools/node_modules/）
+
+# 生成物：macOS .app 图标母版（由 windows/tools/gen_icon.cjs 生成）
+/windows/assets/icon-1024.png

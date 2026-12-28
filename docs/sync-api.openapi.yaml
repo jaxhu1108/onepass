@@ -1,0 +1,687 @@
+openapi: 3.0.3
+info:
+  title: OnePass 云同步 API
+  version: 1.0.0
+  description: |
+    OnePass 桌面客户端「密钥文件 + 密码库（KDBX）」云同步接口（MVP）。
+    完整语义、错误码、验收清单见仓库 docs/sync-api.md。
+
+    - 所有接口都需要 `Authorization: Bearer <access_token>`（复用现有后端登录体系）。
+    - 服务端只存储密文二进制，不得解析、解密或改写上传的文件。
+    - 上传接口支持 `Idempotency-Key` 请求头，超时重试不会产生重复资源。
+servers:
+  - url: https://{host}/api/winpass/v1
+    description: 现有后端（前缀可按现场约定调整）
+    variables:
+      host:
+        default: example.com
+security:
+  - bearerAuth: []
+tags:
+  - name: account
+    description: 账号与配额
+  - name: vaults
+    description: 密码库管理
+  - name: revisions
+    description: 版本上传、下载与历史
+paths:
+  /me:
+    get:
+      tags: [account]
+      summary: 当前账号、配额与限制
+      operationId: getMe
+      responses:
+        '200':
+          description: 账号信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /vaults:
+    get:
+      tags: [vaults]
+      summary: 列出当前用户的库
+      description: 只返回未删除的库，按 updated_at 倒序。
+      operationId: listVaults
+      parameters:
+        - name: include_deleted
+          in: query
+          required: false
+          description: P1：为 1 时额外返回已软删除的库（Vault 带 deleted_at）
+          schema:
+            type: integer
+            enum: [0, 1]
+      responses:
+        '200':
+          description: 库列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VaultListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [vaults]
+      summary: 创建库并上传首个版本
+      description: multipart/form-data；成功返回 version = 1 的 Vault。
+      operationId: createVault
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CreateVaultForm'
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VaultResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/QuotaExceeded'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /vaults/{vault_id}:
+    parameters:
+      - $ref: '#/components/parameters/VaultId'
+    get:
+      tags: [vaults]
+      summary: 获取单个库元数据
+      operationId: getVault
+      responses:
+        '200':
+          description: 库对象
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VaultResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [vaults]
+      summary: 改名 / 改文件名
+      description: 只更新元数据，不改变 version；不做乐观锁（后写覆盖）。
+      operationId: patchVault
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchVaultRequest'
+      responses:
+        '200':
+          description: 更新后的库对象
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VaultResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+    delete:
+      tags: [vaults]
+      summary: 删除库（软删除）
+      description: 写 deleted_at，立即从列表消失；30 天后物理清理。重复删除返回 204。
+      operationId: deleteVault
+      responses:
+        '204':
+          description: 已删除（无响应体）
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /vaults/{vault_id}/revisions:
+    parameters:
+      - $ref: '#/components/parameters/VaultId'
+    post:
+      tags: [revisions]
+      summary: 上传新版本（核心同步接口）
+      description: |
+        multipart/form-data。客户端基于 base_version 提交新版本，db 与 keyfile 变更原子生效。
+        base_version 与服务器当前版本不一致时返回 409 + current（不自动合并、不覆盖）。
+        相同 Idempotency-Key 的重复请求返回首次的 201 结果，不产生新版本。
+      operationId: createRevision
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RevisionForm'
+      responses:
+        '201':
+          description: 新版本已创建（version = base_version + 1）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VaultResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/QuotaExceeded'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /vaults/{vault_id}/content:
+    parameters:
+      - $ref: '#/components/parameters/VaultId'
+    get:
+      tags: [revisions]
+      summary: 下载 KDBX（当前或指定历史版本）
+      operationId: downloadContent
+      parameters:
+        - name: version
+          in: query
+          required: false
+          description: 历史版本号（P1）；省略为当前版本
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: 原始 KDBX 字节
+          headers:
+            ETag:
+              description: 带双引号的 db sha256
+              schema:
+                type: string
+            X-Vault-Version:
+              description: 实际返回的版本号
+              schema:
+                type: integer
+            X-Content-Sha256:
+              description: db 的小写 sha256
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '304':
+          description: If-None-Match 命中（无响应体）
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /vaults/{vault_id}/keyfile:
+    parameters:
+      - $ref: '#/components/parameters/VaultId'
+    get:
+      tags: [revisions]
+      summary: 下载密钥文件信封（当前或指定历史版本）
+      operationId: downloadKeyfile
+      parameters:
+        - name: version
+          in: query
+          required: false
+          description: 历史版本号（P1）；省略为当前版本
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: WPKF 信封原始字节
+          headers:
+            ETag:
+              description: 带双引号的 keyfile sha256
+              schema:
+                type: string
+            X-Vault-Version:
+              description: 实际返回的版本号
+              schema:
+                type: integer
+            X-Keyfile-Scheme:
+              schema:
+                type: string
+                enum: [master, passphrase]
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /vaults/{vault_id}/versions:
+    parameters:
+      - $ref: '#/components/parameters/VaultId'
+    get:
+      tags: [revisions]
+      summary: 版本历史列表（P1）
+      operationId: listVersions
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: before
+          in: query
+          required: false
+          description: 版本号游标，只返回 version < before 的记录
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: 版本列表（按 version 倒序）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersionListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /vaults/{vault_id}/restore:
+    parameters:
+      - $ref: '#/components/parameters/VaultId'
+    post:
+      tags: [revisions]
+      summary: 恢复到历史版本（P1）
+      description: 把指定版本的 (db, keyfile) 快照复制为新版本（version = base_version + 1）。
+      operationId: restoreVault
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestoreRequest'
+      responses:
+        '201':
+          description: 新版本已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VaultResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /vaults/{vault_id}/undelete:
+    parameters:
+      - $ref: '#/components/parameters/VaultId'
+    post:
+      tags: [vaults]
+      summary: 取消软删除（P1）
+      operationId: undeleteVault
+      responses:
+        '200':
+          description: 恢复后的库对象
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VaultResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    VaultId:
+      name: vault_id
+      in: path
+      required: true
+      description: 库 ID（不透明字符串）
+      schema:
+        type: string
+        maxLength: 64
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: 幂等键（≤ 64 字符，建议 UUID）；同一用户 24h 内重复请求返回首次结果
+      schema:
+        type: string
+        maxLength: 64
+  responses:
+    Unauthorized:
+      description: 未登录或 token 失效
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: 资源不存在（vault_not_found / keyfile_not_found / version_not_found）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: 版本冲突（version_conflict），响应带 current 字段
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ConflictResponse'
+    PayloadTooLarge:
+      description: 文件超过大小限制（payload_too_large）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnsupportedMediaType:
+      description: 上传不是 multipart/form-data（unsupported_media_type）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ValidationFailed:
+      description: 参数校验失败（validation_failed）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    QuotaExceeded:
+      description: 超出存储配额或库数量上限（quota_exceeded）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RateLimited:
+      description: 触发限流（rate_limited）
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+          description: 建议等待秒数
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: version_conflict
+        message:
+          type: string
+          example: 服务器当前版本为 8，base_version 为 7
+        fields:
+          type: object
+          additionalProperties:
+            type: string
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'
+    ConflictResponse:
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          required: [current]
+          properties:
+            current:
+              $ref: '#/components/schemas/Vault'
+    BlobInfo:
+      type: object
+      required: [size, sha256, updated_at]
+      properties:
+        size:
+          type: integer
+          minimum: 0
+        sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        updated_at:
+          type: string
+          format: date-time
+    KeyfileInfo:
+      type: object
+      required: [size, sha256, scheme, updated_at]
+      properties:
+        size:
+          type: integer
+          minimum: 0
+        sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        scheme:
+          type: string
+          enum: [master, passphrase]
+        updated_at:
+          type: string
+          format: date-time
+    Vault:
+      type: object
+      required: [id, name, file_name, version, db, keyfile, device_name, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          maxLength: 64
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        file_name:
+          type: string
+          maxLength: 255
+        version:
+          type: integer
+          minimum: 1
+        db:
+          $ref: '#/components/schemas/BlobInfo'
+        keyfile:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/KeyfileInfo'
+        device_name:
+          type: string
+          nullable: true
+          maxLength: 64
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    VaultResponse:
+      type: object
+      required: [vault]
+      properties:
+        vault:
+          $ref: '#/components/schemas/Vault'
+    VaultListResponse:
+      type: object
+      required: [vaults]
+      properties:
+        vaults:
+          type: array
+          items:
+            $ref: '#/components/schemas/Vault'
+    Revision:
+      type: object
+      required: [version, db, keyfile, device_name, created_at]
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        db:
+          $ref: '#/components/schemas/BlobInfo'
+        keyfile:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/KeyfileInfo'
+        device_name:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    VersionListResponse:
+      type: object
+      required: [versions]
+      properties:
+        versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Revision'
+    MeResponse:
+      type: object
+      required: [user, quota, limits]
+      properties:
+        user:
+          type: object
+          required: [id, name]
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            email:
+              type: string
+              nullable: true
+        quota:
+          type: object
+          required: [used_bytes, vault_count]
+          properties:
+            used_bytes:
+              type: integer
+              minimum: 0
+            vault_count:
+              type: integer
+              minimum: 0
+        limits:
+          type: object
+          properties:
+            max_db_bytes:
+              type: integer
+              nullable: true
+            max_keyfile_bytes:
+              type: integer
+              nullable: true
+            max_vaults:
+              type: integer
+              nullable: true
+            max_versions_kept:
+              type: integer
+    CreateVaultForm:
+      type: object
+      required: [name, db]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        file_name:
+          type: string
+          maxLength: 255
+          default: vault.kdbx
+        device_name:
+          type: string
+          maxLength: 64
+        db:
+          type: string
+          format: binary
+          description: KDBX 文件字节，≤ 50 MiB
+        keyfile:
+          type: string
+          format: binary
+          description: 客户端加密后的 WPKF 信封，≤ 1 MiB
+        keyfile_scheme:
+          type: string
+          enum: [master, passphrase]
+          description: 带 keyfile 时必填
+    RevisionForm:
+      type: object
+      required: [base_version, db]
+      properties:
+        base_version:
+          type: integer
+          minimum: 1
+          description: 客户端本地所基于的版本号；与服务器当前版本不一致返回 409
+        db:
+          type: string
+          format: binary
+          description: 完整的新 KDBX 文件字节，≤ 50 MiB
+        keyfile_action:
+          type: string
+          enum: [keep, replace, remove]
+          default: keep
+        keyfile:
+          type: string
+          format: binary
+          description: keyfile_action=replace 时必填；其它情况不得出现
+        keyfile_scheme:
+          type: string
+          enum: [master, passphrase]
+          description: keyfile_action=replace 时必填
+        device_name:
+          type: string
+          maxLength: 64
+        file_name:
+          type: string
+          maxLength: 255
+    PatchVaultRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        file_name:
+          type: string
+          maxLength: 255
+    RestoreRequest:
+      type: object
+      required: [version, base_version]
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          description: 要恢复到的历史版本号
+        base_version:
+          type: integer
+          minimum: 1
+          description: 当前服务器版本号；不一致返回 409
+        device_name:
+          type: string
+          maxLength: 64

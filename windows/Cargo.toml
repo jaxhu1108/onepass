@@ -1,0 +1,80 @@
+[package]
+name = "onepass"
+version = "2.4.0"
+edition = "2024"
+description = "OnePass - 兼容 KeePass / MacPass (KDBX) 的 Windows 桌面密码管理器"
+authors = ["OnePass"]
+
+[dependencies]
+# 默认特性含 wgpu（DirectX 12 / Vulkan）；额外启用 glow（OpenGL）作为启动失败时的回退后端
+eframe = { version = "0.38.1", features = ["glow"] }
+keepass = { version = "0.18.9", features = ["save_kdbx4"] }
+rust-argon2 = "3.0"
+tray-icon = "0.29.0"
+rfd = "0.18.0"
+arboard = "3.7.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+log = "0.4"
+directories = "6.0.0"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+rand = "0.10.5"
+zeroize = "1.9.2"
+url = "2.5"
+regex = "1"
+base64 = "0.22"
+sha2 = "0.11"
+
+# ---- 云同步 ----
+# reqwest 阻塞模式：同步请求跑在独立后台线程，避免与 egui 主循环的异步运行时冲突。
+# 用 native-tls（Windows 上走系统 SChannel）而非 rustls：ring 需要 C 编译器，
+# 而 SChannel 直接用系统证书库校验，正好符合规范「使用系统证书校验」。
+reqwest = { version = "0.12", default-features = false, features = [
+    "blocking",
+    "multipart",
+    "json",
+    "native-tls",
+    "charset",
+    "http2",
+] }
+# XChaCha20-Poly1305：WPKF 密钥文件信封的对称加密
+chacha20poly1305 = "0.10"
+# UUID：幂等键与库 ID
+uuid = { version = "1", features = ["v4"] }
+# multipart 流的 Content-Type 推断
+mime = "0.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# 前台应用 / 窗口信息（NSWorkspace / NSRunningApplication）
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = { version = "0.3", features = ["NSRunningApplication", "NSWorkspace", "libc"] }
+# 键盘事件注入与窗口探测（CGEvent / CGEventSource）
+objc2-core-graphics = { version = "0.3", features = ["CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation"] }
+# 辅助功能 API（AXUIElement）与 Carbon RunLoop
+core-foundation = "0.10"
+core-foundation-sys = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+    "Wdk_System_SystemServices",
+] }
+# UI Automation：只读读取浏览器页面 URL（不发送按键、不抢焦点）
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Accessibility",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

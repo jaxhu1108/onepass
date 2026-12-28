@@ -1,0 +1,25 @@
+# Rust 构建产物
+/target/
+
+# 构建输出：安装包与便携版可执行文件（发布时走 GitHub Releases）
+/dist/
+
+# 资源注入脚本的 Node 依赖
+/tools/node_modules/
+
+# 本地数据库与密钥文件，禁止入库
+*.kdbx
+*.kdbx.bak
+*.keyx
+*.key
+
+# 日志与临时文件
+*.log
+*.tmp
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
