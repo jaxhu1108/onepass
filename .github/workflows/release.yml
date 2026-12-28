@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "版本号（不带 v 前缀，需与 Cargo.toml / onepass.iss / build.ps1 一致，如 2.4.0）"
+        description: "版本号（不带 v 前缀，需与 Cargo.toml / onepass.iss / build.ps1 一致，如 2.4.1）"
         required: true
-        default: "2.4.0"
+        default: "2.4.1"
       prerelease:
         description: "标记为预发布（Pre-release）"
         type: boolean
@@ -271,7 +271,7 @@ jobs:
             echo "登录更新服务器失败：$login" >&2
             exit 1
           fi
-          changelog="【v$v】更名为 OnePass（原 WinPass）：新的应用名、程序与安装包、数据目录（首次启动自动读取原 WinPass 配置）；新增桌面端两步验证（TOTP）。"
+          changelog="【v$v】新增外观主题：设置 → 外观可选 跟随系统 / 浅色 / 深色 / 黑金（炭黑底 + 香槟金），切换即时生效。"
           upload() {
             local app="$1" file="$2" name="$3"
             # 更新服务器只接受 .apk 后缀，上传时用 .apk 文件名
@@ -321,14 +321,11 @@ jobs:
           - **macOS**：\`OnePass.app.zip\`（解压得到 OnePass.app；首次打开如被 Gatekeeper 拦截，请右键 → 打开，或执行 \`xattr -cr OnePass.app\`）
 
           ### 本版要点
-          - **更名为 OnePass**：应用窗口、程序（`onepass.exe` / `OnePass.app`）、安装包与数据目录均改为 OnePass；首次启动会读取原 WinPass 的配置（保存后写到新目录）；原 WinPass 安装可手动卸载
-          - **公开源码仓库**：本仓库公开，更新服务器地址不再写进源码，改为发布流水线构建时注入
-          - **两步验证（TOTP）**：条目编辑区「两步验证（TOTP）」卡片实时显示当前验证码与刷新倒计时，一键复制；条目列表右键也可直接「复制验证码」
-            - 输入 Base32 密钥或 `otpauth://totp/…` 链接即可（默认掩码，可点眼睛查看）；支持 SHA-1 / SHA-256 / SHA-512、4–10 位、自定义周期，算法与 Google Authenticator 等验证器一致
-            - 自动识别 KeePass / KeePassXC 的 `otp` 字段与旧版 `TOTP Seed` / `TimeOtp-*` 字段（保存时迁移为 `otp`）；`otp` 字段随库加密并参与云同步条目级合并
-            - Auto-Type 占位符 `{TOTP}` / `{TIMEOTP}` 可把当前验证码输入到登录页的两步验证框
-          - 其余同 v2.3.11：应用内更新（设置 → 软件更新、启动时检查更新、工具栏与设置页提示、下载校验 SHA-256 后自动安装重启、发布流水线上传更新服务器）
-          - 其余同 v2.3.10：Windows 窗口按钮改为右上角 Windows 风格；macOS 使用系统原生标题栏与左上角交通灯；自动输入方案；界面自动跟随系统浅色 / 深色外观
+          - **外观主题**：设置 → 外观新增「跟随系统 / 浅色 / 深色 / 黑金」选择，切换立即生效、无需重启，选择结果保存在本机配置
+          - **黑金主题**：取自应用图标——炭黑底色 + 香槟金强调色，主按钮与选中行文字自动改用深色保证对比度
+          - **主题系统可扩展**：每套主题是一份色板常量并登记在主题表里；后续新增主题只需加一份色板，设置里的选项自动出现
+          - **文档**：新增《为什么不开源后端 / 同步服务》说明（`docs/why-no-backend.md`）
+          - 其余同 v2.4.0：更名为 OnePass、公开源码仓库、两步验证（TOTP）、应用内更新、Windows 窗口按钮、自动输入方案
 
           完整说明见仓库 README 与 \`windows/README.md\`。
           EOF

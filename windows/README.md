@@ -34,7 +34,7 @@
 
 ### 安装包（推荐）
 
-运行 `OnePass-Setup-2.4.0.exe`：
+运行 `OnePass-Setup-2.4.1.exe`：
 
 1. 简体中文安装向导，默认安装到 `C:\Program Files\OnePass`（需要管理员权限）；
 2. 可选「创建桌面快捷方式」，并自动创建开始菜单快捷方式；
@@ -240,7 +240,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 
 发版（双端产物 + GitHub Release）：在 GitHub Actions 页手动运行 **Release (Windows + macOS)**（`.github/workflows/release.yml`），Windows 安装包/便携版与 macOS `OnePass.app.zip`（`--universal`，Intel + Apple Silicon 通用）会一并挂到 `v<版本>` Release。
 
-脚本依次执行：环境检查 → `cargo test`（156 项单元测试：URL 识别、序列编译、MacPass 匹配规则、浏览器页面地址匹配、地址栏文本规范化、权限诊断默认值与 codesign 签名类型解析、分组与继承、密钥文件三格式与三组合、KDBX 往返读写与编辑时间戳/删除墓碑、WPKF 信封加解密、同步 API 契约测试、条目级合并（同时间戳取远端 / 时间戳回写 / 移动与删除传播）与远端应用/冲突副本、同步流程集成测试、旧配置自动上传迁移、锁定页拉取文件名清理与默认保存路径、各平台浏览器打开命令、快捷同步的本地更改判定、无改动保存跳过写盘与上传、浅色 / 深色主题与跟随系统外观切换、主题注册表与黑金切换、自动输入方案模型 / 界面文案 / 保存重开 / 继承解析 / 条件编译、帮助弹窗无头渲染布局（正文在按钮上方可见、按钮贴底右对齐、按钮行只占一行高度），以及 custom_data 合并与删除墓碑、应用内更新（versionCode 编码、下载地址取命中 base 的源站、安装包文件名按安装方式区分）、两步验证（RFC 6238 测试向量、Base32 与 otpauth:// 解析、KeePass 旧字段迁移））→ `cargo build --release` → 注入图标 / 版本资源 → 复制 `dist\onepass-portable.exe` → `ISCC.exe` 生成 `dist\OnePass-Setup-2.4.0.exe`。
+脚本依次执行：环境检查 → `cargo test`（156 项单元测试：URL 识别、序列编译、MacPass 匹配规则、浏览器页面地址匹配、地址栏文本规范化、权限诊断默认值与 codesign 签名类型解析、分组与继承、密钥文件三格式与三组合、KDBX 往返读写与编辑时间戳/删除墓碑、WPKF 信封加解密、同步 API 契约测试、条目级合并（同时间戳取远端 / 时间戳回写 / 移动与删除传播）与远端应用/冲突副本、同步流程集成测试、旧配置自动上传迁移、锁定页拉取文件名清理与默认保存路径、各平台浏览器打开命令、快捷同步的本地更改判定、无改动保存跳过写盘与上传、浅色 / 深色主题与跟随系统外观切换、主题注册表与黑金切换、自动输入方案模型 / 界面文案 / 保存重开 / 继承解析 / 条件编译、帮助弹窗无头渲染布局（正文在按钮上方可见、按钮贴底右对齐、按钮行只占一行高度），以及 custom_data 合并与删除墓碑、应用内更新（versionCode 编码、下载地址取命中 base 的源站、安装包文件名按安装方式区分）、两步验证（RFC 6238 测试向量、Base32 与 otpauth:// 解析、KeePass 旧字段迁移））→ `cargo build --release` → 注入图标 / 版本资源 → 复制 `dist\onepass-portable.exe` → `ISCC.exe` 生成 `dist\OnePass-Setup-2.4.1.exe`。
 
 手动构建：
 
@@ -248,7 +248,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 cargo test
 cargo build --release
 $env:NODE_PATH = "E:\tools\resedit-tool\node_modules"
-node tools\inject_res.cjs target\release\onepass.exe assets\icon.ico 2.4.0.0
+node tools\inject_res.cjs target\release\onepass.exe assets\icon.ico 2.4.1.0
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\onepass.iss
 ```
 

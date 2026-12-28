@@ -32,7 +32,7 @@ APP_NAME="OnePass"
 BUNDLE_ID="com.onepass.desktop"
 # 版本默认取 Cargo.toml（与 Windows 安装包保持同一版本号），可用 VERSION= 覆盖
 CARGO_VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
-VERSION="${VERSION:-${CARGO_VERSION:-2.4.0}}"
+VERSION="${VERSION:-${CARGO_VERSION:-2.4.1}}"
 BUILD_VERSION="${BUILD_VERSION:-$VERSION}"
 DIST="$ROOT/dist"
 APP="$DIST/$APP_NAME.app"
