@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "版本号（不带 v 前缀，需与 Cargo.toml / onepass.iss / build.ps1 一致，如 2.4.1）"
+        description: "版本号（不带 v 前缀，需与 Cargo.toml / onepass.iss / build.ps1 一致，如 2.4.2）"
         required: true
-        default: "2.4.1"
+        default: "2.4.2"
       prerelease:
         description: "标记为预发布（Pre-release）"
         type: boolean
@@ -271,7 +271,7 @@ jobs:
             echo "登录更新服务器失败：$login" >&2
             exit 1
           fi
-          changelog="【v$v】新增外观主题：设置 → 外观可选 跟随系统 / 浅色 / 深色 / 黑金（炭黑底 + 香槟金），切换即时生效。"
+          changelog="【v$v】修复设置中外观主题无法点击；界面字体改用系统原生字体（Win10 Segoe UI + 微软雅黑 UI，Win11 Segoe UI Variable，macOS SF Pro + 苹方），不再内嵌 Inter；外观主题仍支持 跟随系统 / 浅色 / 深色 / 黑金。"
           upload() {
             local app="$1" file="$2" name="$3"
             # 更新服务器只接受 .apk 后缀，上传时用 .apk 文件名
@@ -321,10 +321,10 @@ jobs:
           - **macOS**：\`OnePass.app.zip\`（解压得到 OnePass.app；首次打开如被 Gatekeeper 拦截，请右键 → 打开，或执行 \`xattr -cr OnePass.app\`）
 
           ### 本版要点
-          - **外观主题**：设置 → 外观新增「跟随系统 / 浅色 / 深色 / 黑金」选择，切换立即生效、无需重启，选择结果保存在本机配置
-          - **黑金主题**：取自应用图标——炭黑底色 + 香槟金强调色，主按钮与选中行文字自动改用深色保证对比度
-          - **主题系统可扩展**：每套主题是一份色板常量并登记在主题表里；后续新增主题只需加一份色板，设置里的选项自动出现
-          - **文档**：新增《为什么不开源后端 / 同步服务》说明（`docs/why-no-backend.md`）
+          - **修复主题无法选择**：设置 → 外观的主题分段选择器可正常点击（修复 egui 作用域 id 冲突导致按钮无响应）
+          - **系统原生字体**：不再内嵌 Inter；Windows 10 用 Segoe UI + 微软雅黑 UI，Windows 11 用 Segoe UI Variable + 微软雅黑 UI，macOS 用 SF Pro + 苹方，Linux 用 Noto Sans / DejaVu + 思源黑体
+          - **文字更清晰**：字号统一取整数像素，微软雅黑改用系统 UI 字重（Microsoft YaHei UI），半粗小标题中文不再强制 Bold，减少小字号笔画发糊
+          - **沿用 v2.4.1**：外观主题「跟随系统 / 浅色 / 深色 / 黑金」即时切换、主题注册表可扩展、`docs/why-no-backend.md`
           - 其余同 v2.4.0：更名为 OnePass、公开源码仓库、两步验证（TOTP）、应用内更新、Windows 窗口按钮、自动输入方案
 
           完整说明见仓库 README 与 \`windows/README.md\`。

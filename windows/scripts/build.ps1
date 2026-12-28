@@ -18,7 +18,7 @@
 #
 # 产物：
 #   dist\onepass-portable.exe        单文件便携版（即 target\release\onepass.exe 的副本）
-#   dist\OnePass-Setup-2.4.1.exe     带安装向导 / 桌面快捷方式 / 卸载入口的安装包
+#   dist\OnePass-Setup-2.4.2.exe     带安装向导 / 桌面快捷方式 / 卸载入口的安装包
 
 param(
     [switch]$SkipTests,
@@ -28,7 +28,7 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
-$Version = "2.4.1"
+$Version = "2.4.2"
 $Exe = Join-Path $Root "target\release\onepass.exe"
 
 function Write-Step($msg) { Write-Host "`n=== $msg ===" -ForegroundColor Cyan }

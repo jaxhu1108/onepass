@@ -303,7 +303,7 @@ description: 通用交互设计工作法 + OnePass 项目落地规范。新增�
 ## 7. 在 OnePass 里落地
 
 ### 7.1 界面体裁与技术事实
-- Rust + egui/eframe 0.38 桌面应用，单代码库覆盖 Windows / macOS / Linux；浅色与深色主题跟随系统；Windows 无边框窗口 + 自绘交通灯，macOS 原生圆角窗口；左侧半透明侧栏（分组树）+ 顶部工具栏 + 中间条目列表 + 右侧卡片式编辑器；弹窗是居中 Sheet；反馈用底部 Toast；字体 Inter + 微软雅黑回退；全部文案中文。
+- Rust + egui/eframe 0.38 桌面应用，单代码库覆盖 Windows / macOS / Linux；浅色与深色主题跟随系统；Windows 无边框窗口 + 自绘交通灯，macOS 原生圆角窗口；左侧半透明侧栏（分组树）+ 顶部工具栏 + 中间条目列表 + 右侧卡片式编辑器；弹窗是居中 Sheet；反馈用底部 Toast；字体使用系统原生字体（Windows Segoe UI + 微软雅黑 UI，macOS SF Pro + 苹方）；全部文案中文。
 - 主要文件：`windows/src/app.rs`（主界面与交互、各功能的状态与接线）、`windows/src/theme.rs`（组件与配色）、`windows/src/scheme.rs`（自动输入方案模型：步骤 / 条件 / 校验 / 编译 / 继承）、`windows/src/scheme_ui.rs`（自动输入方案界面：卡片 / 编辑器 / 帮助 / 进度与报告 / 可测试的纯文案与状态逻辑）、`windows/src/autotype.rs` / `sequence.rs`（自动输入引擎）。新功能优先拆成独立模块（模型 + 界面 + 接线各一处），不要把大段界面继续堆进 `app.rs`。改 UI 前先读 `theme.rs` 现有 helper，不要新造一套样式。
 
 ### 7.2 组件使用约定（与现有代码对齐）

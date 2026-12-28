@@ -10,7 +10,7 @@
 
 | 模块 | 说明 |
 | --- | --- |
-| 界面 | Apple HIG 风格，**支持外观主题**：设置 → 外观可选「跟随系统 / 浅色 / 深色 / 黑金」（黑金取自图标：炭黑底 + 香槟金强调色），即时切换无需重启；主题数据驱动（`Palette` 色板 + `THEMES` 注册表 + 设置里的 `appearance_picker` 组件），新增主题只需加一个 `Palette` 常量并登记进表；**macOS 使用系统原生标题栏与圆角窗口**（原生圆角 / 阴影 / 交通灯，内容铺满窗口）；Windows / Linux 为无边框窗口 + 右上角自绘 Windows 风格窗口按钮（最小化 / 最大化·还原 / 关闭，关闭按钮悬停变红）；8pt 网格、系统蓝 `#007AFF` 语义色、毛玻璃侧边栏与工具栏、卡片式编辑区、圆角弹窗 Sheet、全局 Toast；内嵌 Inter 字体 + 系统微软雅黑中文回退 |
+| 界面 | Apple HIG 风格，**支持外观主题**：设置 → 外观可选「跟随系统 / 浅色 / 深色 / 黑金」（黑金取自图标：炭黑底 + 香槟金强调色），即时切换无需重启；主题数据驱动（`Palette` 色板 + `THEMES` 注册表 + 设置里的 `appearance_picker` 组件），新增主题只需加一个 `Palette` 常量并登记进表；**macOS 使用系统原生标题栏与圆角窗口**（原生圆角 / 阴影 / 交通灯，内容铺满窗口）；Windows / Linux 为无边框窗口 + 右上角自绘 Windows 风格窗口按钮（最小化 / 最大化·还原 / 关闭，关闭按钮悬停变红）；8pt 网格、系统蓝 `#007AFF` 语义色、毛玻璃侧边栏与工具栏、卡片式编辑区、圆角弹窗 Sheet、全局 Toast；界面字体使用系统原生字体（Windows 10 Segoe UI + 微软雅黑 UI，Windows 11 Segoe UI Variable + 微软雅黑 UI，macOS SF Pro + 苹方） |
 | 数据库格式 | 读取 KDBX **3.1 / 4.0 / 4.1**（AES-KDF、Argon2d、Argon2id、ChaCha20 受保护字段、密钥文件）；保存为 **KDBX 4.1**（Argon2id，AES-256） |
 | 凭据组合 | 主密码、密钥文件（**纯密钥文件 / 空密码**）、密码 + 密钥文件三种组合均可解锁与保存；新建库 / 更改主密钥时可直接**生成**密钥文件（XML v2 带 Hash 校验、XML v1、32 字节二进制）或选择已有文件 |
 | 条目管理 | 新建、编辑、删除（移入回收站，带确认）、移动分组；标题 / 用户名 / 密码 / 网址 / 备注 / 标签（逗号分隔）；按标题、用户名、网址、标签、分组路径实时搜索 |
@@ -34,7 +34,7 @@
 
 ### 安装包（推荐）
 
-运行 `OnePass-Setup-2.4.1.exe`：
+运行 `OnePass-Setup-2.4.2.exe`：
 
 1. 简体中文安装向导，默认安装到 `C:\Program Files\OnePass`（需要管理员权限）；
 2. 可选「创建桌面快捷方式」，并自动创建开始菜单快捷方式；
@@ -240,7 +240,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 
 发版（双端产物 + GitHub Release）：在 GitHub Actions 页手动运行 **Release (Windows + macOS)**（`.github/workflows/release.yml`），Windows 安装包/便携版与 macOS `OnePass.app.zip`（`--universal`，Intel + Apple Silicon 通用）会一并挂到 `v<版本>` Release。
 
-脚本依次执行：环境检查 → `cargo test`（156 项单元测试：URL 识别、序列编译、MacPass 匹配规则、浏览器页面地址匹配、地址栏文本规范化、权限诊断默认值与 codesign 签名类型解析、分组与继承、密钥文件三格式与三组合、KDBX 往返读写与编辑时间戳/删除墓碑、WPKF 信封加解密、同步 API 契约测试、条目级合并（同时间戳取远端 / 时间戳回写 / 移动与删除传播）与远端应用/冲突副本、同步流程集成测试、旧配置自动上传迁移、锁定页拉取文件名清理与默认保存路径、各平台浏览器打开命令、快捷同步的本地更改判定、无改动保存跳过写盘与上传、浅色 / 深色主题与跟随系统外观切换、主题注册表与黑金切换、自动输入方案模型 / 界面文案 / 保存重开 / 继承解析 / 条件编译、帮助弹窗无头渲染布局（正文在按钮上方可见、按钮贴底右对齐、按钮行只占一行高度），以及 custom_data 合并与删除墓碑、应用内更新（versionCode 编码、下载地址取命中 base 的源站、安装包文件名按安装方式区分）、两步验证（RFC 6238 测试向量、Base32 与 otpauth:// 解析、KeePass 旧字段迁移））→ `cargo build --release` → 注入图标 / 版本资源 → 复制 `dist\onepass-portable.exe` → `ISCC.exe` 生成 `dist\OnePass-Setup-2.4.1.exe`。
+脚本依次执行：环境检查 → `cargo test`（157 项单元测试：URL 识别、序列编译、MacPass 匹配规则、浏览器页面地址匹配、地址栏文本规范化、权限诊断默认值与 codesign 签名类型解析、分组与继承、密钥文件三格式与三组合、KDBX 往返读写与编辑时间戳/删除墓碑、WPKF 信封加解密、同步 API 契约测试、条目级合并（同时间戳取远端 / 时间戳回写 / 移动与删除传播）与远端应用/冲突副本、同步流程集成测试、旧配置自动上传迁移、锁定页拉取文件名清理与默认保存路径、各平台浏览器打开命令、快捷同步的本地更改判定、无改动保存跳过写盘与上传、浅色 / 深色主题与跟随系统外观切换、主题注册表与黑金切换、设置中外观主题分段控件可点击、自动输入方案模型 / 界面文案 / 保存重开 / 继承解析 / 条件编译、帮助弹窗无头渲染布局（正文在按钮上方可见、按钮贴底右对齐、按钮行只占一行高度），以及 custom_data 合并与删除墓碑、应用内更新（versionCode 编码、下载地址取命中 base 的源站、安装包文件名按安装方式区分）、两步验证（RFC 6238 测试向量、Base32 与 otpauth:// 解析、KeePass 旧字段迁移））→ `cargo build --release` → 注入图标 / 版本资源 → 复制 `dist\onepass-portable.exe` → `ISCC.exe` 生成 `dist\OnePass-Setup-2.4.2.exe`。
 
 手动构建：
 
@@ -248,7 +248,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 cargo test
 cargo build --release
 $env:NODE_PATH = "E:\tools\resedit-tool\node_modules"
-node tools\inject_res.cjs target\release\onepass.exe assets\icon.ico 2.4.1.0
+node tools\inject_res.cjs target\release\onepass.exe assets\icon.ico 2.4.2.0
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\onepass.iss
 ```
 
@@ -316,7 +316,7 @@ macOS 版已实现核心能力：字体用系统苹方、`open -R` 定位文件�
 ```
 windows/
 ├── Cargo.toml / Cargo.lock
-├── assets/                 icon.png / icon.ico、fonts/Inter-*.ttf（OFL 许可）
+├── assets/                 icon.png / icon.ico / icon-source.png
 ├── src/
 │   ├── main.rs             入口：单实例互斥体、无边框窗口、图标
 │   ├── app.rs              主界面与交互（锁定 / 新建库 / 工作区 / 分组 / 编辑器 / 弹窗 / 设置 / 生成器；自动输入方案流程的接线）
@@ -354,4 +354,4 @@ windows/
 
 ## 八、第三方组件
 
-egui / eframe（MIT / Apache-2.0）、keepass-rs（MIT）、Inter 字体（SIL OFL 1.1）、tray-icon + muda（MIT / Apache-2.0）、rfd、arboard、zeroize、image、rand、directories、serde、url、regex、base64、sha2、windows-sys、reqwest（MIT / Apache-2.0）、chacha20poly1305（Apache-2.0 / MIT）、uuid、mime。
+egui / eframe（MIT / Apache-2.0）、keepass-rs（MIT）、tray-icon + muda（MIT / Apache-2.0）、rfd、arboard、zeroize、image、rand、directories、serde、url、regex、base64、sha2、windows-sys、reqwest（MIT / Apache-2.0）、chacha20poly1305（Apache-2.0 / MIT）、uuid、mime。

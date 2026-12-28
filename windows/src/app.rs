@@ -8894,3 +8894,180 @@ mod window_chrome_tests {
         }
     }
 }
+
+
+#[cfg(test)]
+mod theme_click_tests {
+    use super::*;
+    use egui::Pos2;
+
+    impl OnePassApp {
+        fn test_instance() -> Self {
+            Self {
+            config: AppConfig::default(),
+            _tray: None,
+            tray_queue: Arc::new(Mutex::new(Vec::new())),
+            autotype: autotype::start(egui::Context::default(), false),
+            hotkey_error: None,
+            app_icon: None,
+            mode: Mode::Locked,
+            open: None,
+            login_path: String::new(),
+            login_password: String::new(),
+            login_keyfile: None,
+            login_error: None,
+            login_notice: None,
+            login_show_pw: false,
+            login_focus: true,
+            new_path: String::new(),
+            new_password: String::new(),
+            new_confirm: String::new(),
+            new_keyfile: None,
+            new_kf_format: KeyfileFormat::XmlV2,
+            new_error: None,
+            new_info: None,
+            new_show_pw: false,
+            rows: Vec::new(),
+            groups: Vec::new(),
+            need_refresh: false,
+            selected: None,
+            draft: EntryFields::default(),
+            draft_group: GroupId::new(),
+            show_pw: false,
+            show_totp: false,
+            search: String::new(),
+            filter_group: None,
+            collapsed: HashSet::new(),
+            sidebar_open: true,
+            focus_title: false,
+            focus_search: false,
+            enter_pressed: false,
+            more_open: false,
+            confirm_delete: None,
+            confirm_delete_group: None,
+            group_edit: None,
+            show_change_key: false,
+            ck_password: String::new(),
+            ck_confirm: String::new(),
+            ck_keyfile: None,
+            ck_error: None,
+            ck_show_pw: false,
+            ck_focus: false,
+            show_settings: false,
+            show_generator: false,
+            gen_opts: GenOptions::default(),
+            gen_result: String::new(),
+            at_pick: None,
+            at_confirm: None,
+            scheme_editor: None,
+            restore_confirm: None,
+            show_scheme_help: false,
+            at_progress: None,
+            at_report: None,
+            at_confirm_after_edit: None,
+            toast: None,
+            last_activity: Instant::now(),
+            clipboard_deadline: None,
+            clipboard_marker: String::new(),
+            hidden: false,
+            quitting: false,
+            maximized: false,
+            sync: None,
+            sync_state: sync::engine::SyncState::Disabled,
+            sync_engine_creds: (String::new(), String::new()),
+            sync_vaults: Vec::new(),
+            sync_vaults_loaded: false,
+            sync_account: None,
+            sync_message: None,
+            sync_error: None,
+            sync_token_input: String::new(),
+            sync_show_token: false,
+            sync_dialog: None,
+            sync_conflict: None,
+            sync_passphrase: String::new(),
+            sync_show_passphrase: false,
+            sync_show_deleted: false,
+            auto_pull_checked: false,
+            update_phase: UpdatePhase::Idle,
+            update_rx: None,
+            show_update: false,
+            }
+        }
+    }
+
+    fn text_rects(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, Rect)> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => out.push((
+                    t.galley.text().to_owned(),
+                    Rect::from_min_size(t.pos, t.galley.size()),
+                )),
+                egui::Shape::Vec(v) => {
+                    for s in v {
+                        walk(s, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for c in shapes {
+            walk(&c.shape, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn settings_theme_picker_is_clickable() {
+        let _guard = theme::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        theme::apply_appearance(&ctx, theme::SYSTEM_KEY);
+        let mut app = OnePassApp::test_instance();
+        app.show_settings = true;
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 760.0));
+        let mut pos = Pos2::ZERO;
+        for frame in 0..10 {
+            let mut input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(frame as f64 * 0.05),
+                ..Default::default()
+            };
+            if frame == 5 {
+                input.events.push(egui::Event::PointerMoved(pos));
+            }
+            if frame == 6 {
+                input.events.push(egui::Event::PointerMoved(pos));
+                input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                });
+            }
+            if frame == 7 {
+                input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                });
+            }
+            let mut out = ctx.run_ui(input, |ui| {
+                app.draw(ui);
+            });
+            if frame == 5 {
+                let rects = text_rects(&out.shapes);
+                pos = rects
+                    .iter()
+                    .find(|(t, _)| t == "黑金")
+                    .map(|(_, r)| r.center())
+                    .expect("黑金 label");
+            }
+            out.textures_delta.clear();
+        }
+        assert_eq!(app.config.theme, "gold");
+        assert_eq!(theme::appearance_key(), "gold");
+        assert_eq!(theme::window_bg(), theme::GOLD.window_bg);
+    }
+}

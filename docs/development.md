@@ -264,7 +264,7 @@ cargo clean
 
 ### 4.1 测试说明
 
-共 157 项（运行 156 通过 + 1 项手动忽略；主题系统新增 2 项（**黑金主题与主题注册表**）：`theme` 主题注册表 / 黑金切换、`config` 主题字段缺省跟随系统与 JSON 往返；v2.3.11 新增 3 项（**应用内更新**）：`update` versionCode 编码、下载地址取命中 base 的源站、安装包文件名按安装方式区分；v2.3.10 新增 2 项（**Windows 窗口按钮**）：右上角三个窗口控制按钮贴边、等宽、互不重叠，工具栏右侧控件不与其重叠；v2.3.3 新增 8 项：编辑刷新修改时间与删除墓碑、同时间戳合并取远端、时间戳回写与移动/删除传播、内容一致不重写本地文件、旧配置自动上传迁移；v2.3.4 新增 2 项：各平台默认浏览器打开命令、快捷同步的本地更改判定；v2.3.5 新增 1 项：无未保存修改时保存跳过写盘与上传；v2.3.6 新增 1 项：浅色 / 深色调色板与跟随系统外观切换；v2.3.7 新增 40 项（**自动输入方案**）：`scheme` 18、`scheme_ui` 7、`kdbx` 5（方案编译 / 保存重开 / 影响范围 / 解析顺序）、`sync::engine` 10（`custom_data` 合并与删除墓碑）；v2.3.8 新增 2 项（**帮助弹窗修复**）：`scheme_ui` 帮助弹窗无头渲染（卡片居中、正文在按钮上方可见、按钮贴底右对齐）、`modal_actions` 按钮行只占一行高度；v2.3.13 新增 7 项（**两步验证**，`totp`）；v2.4.0 `update` 新增 2 项（未配置更新地址跳过、服务器主机名提取）：
+共 158 项（运行 157 通过 + 1 项手动忽略；v2.4.2 新增 1 项：设置中外观主题分段控件可点击（回归 egui 作用域 id 冲突）；主题系统新增 2 项（**黑金主题与主题注册表**）：`theme` 主题注册表 / 黑金切换、`config` 主题字段缺省跟随系统与 JSON 往返；v2.3.11 新增 3 项（**应用内更新**）：`update` versionCode 编码、下载地址取命中 base 的源站、安装包文件名按安装方式区分；v2.3.10 新增 2 项（**Windows 窗口按钮**）：右上角三个窗口控制按钮贴边、等宽、互不重叠，工具栏右侧控件不与其重叠；v2.3.3 新增 8 项：编辑刷新修改时间与删除墓碑、同时间戳合并取远端、时间戳回写与移动/删除传播、内容一致不重写本地文件、旧配置自动上传迁移；v2.3.4 新增 2 项：各平台默认浏览器打开命令、快捷同步的本地更改判定；v2.3.5 新增 1 项：无未保存修改时保存跳过写盘与上传；v2.3.6 新增 1 项：浅色 / 深色调色板与跟随系统外观切换；v2.3.7 新增 40 项（**自动输入方案**）：`scheme` 18、`scheme_ui` 7、`kdbx` 5（方案编译 / 保存重开 / 影响范围 / 解析顺序）、`sync::engine` 10（`custom_data` 合并与删除墓碑）；v2.3.8 新增 2 项（**帮助弹窗修复**）：`scheme_ui` 帮助弹窗无头渲染（卡片居中、正文在按钮上方可见、按钮贴底右对齐）、`modal_actions` 按钮行只占一行高度；v2.3.13 新增 7 项（**两步验证**，`totp`）；v2.4.0 `update` 新增 2 项（未配置更新地址跳过、服务器主机名提取）：
 
 | 模块 | 数量 | 说明 |
 | --- | --- | --- |
@@ -397,20 +397,22 @@ fn open_db_folder(&mut self) {
 
 ### 6.4 字体适配
 
-egui 的中文显示靠三层保障：
+不内嵌任何字体文件，英文/数字与中文都使用操作系统自带的原生界面字体（`src/theme.rs` 的 `load_latin_fonts` / `load_system_face`）：
 
-1. **内嵌 Inter**（`assets/fonts/`，随仓库分发）—— 英文与数字
-2. **系统字体显式查找**（`src/theme.rs` 的 `load_system_font`）——
-   各平台字体目录 + 对应字体名清单（`CJK_FONT_NAMES`）
-3. **系统字体自动回退**（egui 自带的 `SystemFontProvider`）——
+1. **系统原生字体显式查找**：
+   - Windows 11（存在 `SegUIVar.ttf`）：Segoe UI Variable 可变字体（按 `wght` 轴取 400 / 500 / 600 / 700）+ 微软雅黑 UI
+   - Windows 10：Segoe UI（`segoeui.ttf` / `seguisb.ttf` / `segoeuib.ttf`，无 Medium，中等字重沿用常规）+ 微软雅黑 UI
+   - macOS：SF Pro（`SFNS.ttf` 可变字体）+ 苹方（`PingFang.ttc`）
+   - Linux：Noto Sans / DejaVu Sans + 思源黑体 / 文泉驿
+   - 等宽：Cascadia Mono / Consolas / Menlo / DejaVu Sans Mono
+2. **系统字体自动回退**（egui 自带的 `SystemFontProvider`）——
    macOS 走 CoreText、Windows 走 DirectWrite、Linux 走 fontconfig，
    找不到上面的字体时自动选一个覆盖该字符的字体
 
-第 3 层是 eframe 默认开启的 `system_fonts` feature 提供��，**保证不会出现方块字**。
-第 2 层是为了让中文外观可控（macOS 上用苹方，Windows 上用微软雅黑）。
+第 2 层是 eframe 默认开启的 `system_fonts` feature 提供，**保证不会出现方块字**。
 
-> `.ttc` 是字体集合，egui 底层 `ab_glyph` 会取集合内第 0 个字形，
-> 所以 `PingFang.ttc` / `msyh.ttc` 都能直接用。
+> `.ttc` 是字体集合，`FontData.index` 选择集合内的第几个 face：Windows 的 `msyh.ttc` / `msyhbd.ttc`
+> 第 0 个是 Microsoft YaHei，第 1 个是系统 UI 默认使用的 Microsoft YaHei UI，代码取序号 1。
 
 ### 6.5 图形后端
 

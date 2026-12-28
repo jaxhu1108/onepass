@@ -6,7 +6,8 @@
 //!
 //! 规范要点（取自 Apple HIG）：
 //!   - 字体：正文 13pt，最小 11pt，避免细字重（Regular / Medium / Semibold / Bold）；
-//!     英文使用随应用内嵌的 Inter（SF Pro 的开源近似），中文回退到系统微软雅黑；
+//!     英文与中文都使用操作系统的原生界面字体（Windows 10 为 Segoe UI + 微软雅黑 UI，
+//!     Windows 11 为 Segoe UI Variable + 微软雅黑 UI，macOS 为 SF Pro + 苹方）；
 //!   - 颜色：系统语义色——label `#1D1D1F`、secondaryLabel `#6E6E73`、accent `#007AFF`、
 //!     windowBackground `#F5F5F7`、卡片纯白、分隔线 `#E5E5EA`、红 `#FF3B30`、绿 `#34C759`、橙 `#FF9500`；
 //!   - 材质：半透明侧栏（vibrancy，透出底层的柔和色晕）、白色卡片 + 细描边 + 轻阴影；
@@ -603,25 +604,31 @@ const FAM_MEDIUM: &str = "wp.medium";
 const FAM_SEMIBOLD: &str = "wp.semibold";
 const FAM_BOLD: &str = "wp.bold";
 
+/// 字号只取整像素：1x 屏下整数 ppem 才能让字体 hinting 把笔画对齐像素网格，
+/// 12.5 / 13.5 这类小数字号会绕过 hinting，边缘发虚并在重绘时显得闪烁。
+fn px(size: f32) -> f32 {
+    size.round()
+}
+
 /// 常规字重（对应 SF Pro Text Regular）
 pub fn regular(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(FAM_REGULAR.into()))
+    FontId::new(px(size), FontFamily::Name(FAM_REGULAR.into()))
 }
 /// 中等字重（对应 SF Pro Text Medium）
 pub fn medium(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(FAM_MEDIUM.into()))
+    FontId::new(px(size), FontFamily::Name(FAM_MEDIUM.into()))
 }
 /// 半粗字重（对应 SF Pro Text Semibold，用于强调标题）
 pub fn semibold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(FAM_SEMIBOLD.into()))
+    FontId::new(px(size), FontFamily::Name(FAM_SEMIBOLD.into()))
 }
 /// 粗体（对应 SF Pro Display Bold，用于大标题）
 pub fn bold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(FAM_BOLD.into()))
+    FontId::new(px(size), FontFamily::Name(FAM_BOLD.into()))
 }
 /// 等宽（序列 / 密码等）
 pub fn mono(size: f32) -> FontId {
-    FontId::monospace(size)
+    FontId::monospace(px(size))
 }
 
 /// 应用主题：安装字体、按用户偏好与系统主题初始化外观、设置 macOS 风格度量
@@ -800,15 +807,10 @@ pub fn appearance_picker(ui: &mut Ui, current_key: &mut String) -> bool {
     changed
 }
 
-/// 在系统字体目录中查找指定字体文件。
-///
-/// 查找顺序：可执行文件同级 `fonts/` → 各平台系统字体目录。
-/// 找不到时返回 `None`，此时由 egui 的系统字体 provider
-/// （macOS→CoreText / Windows→DirectWrite / Linux→fontconfig）兜底回退。
-fn load_system_font(names: &[&str]) -> Option<Vec<u8>> {
+/// 可执行文件同级 `fonts/`（便携版随包放字体时用）+ 各平台系统字体目录。
+fn system_font_dirs() -> Vec<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> = Vec::new();
 
-    // 可执行文件同级的 fonts/（便携版随包分发字体时用）
     if let Ok(exe) = std::env::current_exe() {
         if let Some(d) = exe.parent() {
             dirs.push(d.join("fonts"));
@@ -820,7 +822,7 @@ fn load_system_font(names: &[&str]) -> Option<Vec<u8>> {
         dirs.push(std::path::PathBuf::from(w).join("Fonts"));
     }
 
-    // macOS：系统字体目录（含 PingFang.ttc，与 Apple HIG 观感一致）
+    // macOS：系统字体目录（含 SFNS.ttf / PingFang.ttc，与 Apple HIG 观感一致）
     #[cfg(target_os = "macos")]
     {
         dirs.push(std::path::PathBuf::from("/System/Library/Fonts"));
@@ -833,19 +835,33 @@ fn load_system_font(names: &[&str]) -> Option<Vec<u8>> {
     // Linux：发行版常见字体目录
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        dirs.push(std::path::PathBuf::from("/usr/share/fonts"));
-        dirs.push(std::path::PathBuf::from("/usr/local/share/fonts"));
+        for base in ["/usr/share/fonts", "/usr/local/share/fonts"] {
+            dirs.push(std::path::PathBuf::from(base));
+            dirs.push(std::path::PathBuf::from(base).join("truetype"));
+            dirs.push(std::path::PathBuf::from(base).join("opentype"));
+        }
+        dirs.push(std::path::PathBuf::from("/usr/share/fonts/truetype/dejavu"));
+        dirs.push(std::path::PathBuf::from("/usr/share/fonts/truetype/noto"));
+        dirs.push(std::path::PathBuf::from("/usr/share/fonts/truetype/liberation"));
         if let Some(home) = std::env::var_os("HOME") {
             dirs.push(std::path::PathBuf::from(home).join(".local/share/fonts"));
         }
     }
 
-    for d in dirs {
-        for n in names {
+    dirs
+}
+
+/// 在系统字体目录中查找指定字体文件，返回（字体数据, 集合内序号）。
+///
+/// 找不到时返回 `None`，此时由 egui 的系统字体 provider
+/// （macOS→CoreText / Windows→DirectWrite / Linux→fontconfig）兜底回退。
+fn load_system_face(names: &[(&str, u32)]) -> Option<(Vec<u8>, u32)> {
+    for d in system_font_dirs() {
+        for (n, index) in names {
             let p = d.join(n);
             if let Ok(b) = std::fs::read(&p) {
                 if !b.is_empty() {
-                    return Some(b);
+                    return Some((b, *index));
                 }
             }
         }
@@ -853,79 +869,145 @@ fn load_system_font(names: &[&str]) -> Option<Vec<u8>> {
     None
 }
 
-/// 中文字体候选（按优先级排列）。
+/// 中文字体候选（文件名, 集合内序号）。
 ///
-/// `.ttc` 是字体集合，egui 底层 `ab_glyph` 会取集合内的第 0 个字形。
-const CJK_FONT_NAMES: &[&str] = &[
-    // Windows：微软雅黑 / 黑体 / 等线
-    "msyh.ttc",
-    "msyh.ttf",
-    "simhei.ttf",
-    "Deng.ttf",
+/// Windows 的 `msyh.ttc` / `msyhbd.ttc` 第 0 个字形是 Microsoft YaHei，
+/// 第 1 个是系统 UI 默认使用的 Microsoft YaHei UI，所以取序号 1。
+const CJK_FONT_NAMES: &[(&str, u32)] = &[
+    // Windows：微软雅黑 UI / 黑体 / 等线
+    ("msyh.ttc", 1),
+    ("msyh.ttc", 0),
+    ("msyh.ttf", 0),
+    ("simhei.ttf", 0),
+    ("Deng.ttf", 0),
     // macOS：苹方 / 冬青黑体 / 华文宋体
-    "PingFang.ttc",
-    "Hiragino Sans GB.ttc",
-    "STHeiti Medium.ttc",
-    "Songti.ttc",
+    ("PingFang.ttc", 0),
+    ("Hiragino Sans GB.ttc", 0),
+    ("STHeiti Medium.ttc", 0),
+    ("Songti.ttc", 0),
     // Linux：思源黑体 / 文泉驿
-    "NotoSansCJK-Regular.ttc",
-    "wqy-microhei.ttc",
-    "wqy-zenhei.ttc",
+    ("NotoSansCJK-Regular.ttc", 0),
+    ("wqy-microhei.ttc", 0),
+    ("wqy-zenhei.ttc", 0),
 ];
 
 /// 中文字体（粗体）候选。
-const CJK_FONT_NAMES_BOLD: &[&str] = &[
-    "msyhbd.ttc",
-    "msyhbd.ttf",
-    "PingFang.ttc",
-    "Hiragino Sans GB.ttc",
-    "NotoSansCJK-Bold.ttc",
-    "wqy-zenhei.ttc",
+const CJK_FONT_NAMES_BOLD: &[(&str, u32)] = &[
+    ("msyhbd.ttc", 1),
+    ("msyhbd.ttc", 0),
+    ("msyhbd.ttf", 0),
+    ("PingFang.ttc", 0),
+    ("Hiragino Sans GB.ttc", 0),
+    ("NotoSansCJK-Bold.ttc", 0),
+    ("wqy-zenhei.ttc", 0),
 ];
 
-/// 字体栈：Inter（内嵌，英文/数字）→ 微软雅黑（中文回退）→ egui 自带符号字体
+/// 把一份字体数据按指定字重登记到 `fonts`。
+/// `weight` 为 `Some(w)` 时设置可变字体的 `wght` 轴（Segoe UI Variable / SF Pro 等）。
+fn insert_font(
+    fonts: &mut FontDefinitions,
+    key: &str,
+    bytes: Vec<u8>,
+    index: u32,
+    weight: Option<f32>,
+) {
+    let mut fd = FontData::from_owned(bytes);
+    fd.index = index;
+    if let Some(w) = weight {
+        fd.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", w)]);
+    }
+    fonts.font_data.insert(key.to_owned(), Arc::new(fd));
+}
+
+/// 加载某平台的界面英文字体：
+/// - Windows 11（存在 `SegUIVar.ttf`）：Segoe UI Variable 可变字体，按字重取 400 / 500 / 600 / 700；
+/// - Windows 10（无 `SegUIVar.ttf`）：Segoe UI 静态字重（常规 / Semibold / Bold，无 Medium，沿用常规或 Semibold）；
+/// - macOS：SF Pro（`SFNS.ttf` 可变字体），退到 Helvetica；
+/// - Linux：Noto Sans / DejaVu Sans。
+fn load_latin_fonts(fonts: &mut FontDefinitions) {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some((bytes, index)) = load_system_face(&[("SegUIVar.ttf", 0)]) {
+            for (key, w) in [("wp-reg", 400.0), ("wp-med", 500.0), ("wp-semi", 600.0), ("wp-bold", 700.0)] {
+                insert_font(fonts, key, bytes.clone(), index, Some(w));
+            }
+            return;
+        }
+        // Windows 10：Segoe UI
+        let reg = load_system_face(&[("segoeui.ttf", 0)]);
+        let semi = load_system_face(&[("seguisb.ttf", 0)]).or_else(|| reg.clone());
+        let bold = load_system_face(&[("segoeuib.ttf", 0)]).or_else(|| semi.clone());
+        if let Some((b, i)) = reg.clone() {
+            insert_font(fonts, "wp-reg", b, i, None);
+            // Segoe UI 没有 Medium 字重，中等字重沿用常规，避免标签整体偏粗
+            insert_font(fonts, "wp-med", reg.unwrap().0, i, None);
+        }
+        if let Some((b, i)) = semi {
+            insert_font(fonts, "wp-semi", b, i, None);
+        }
+        if let Some((b, i)) = bold {
+            insert_font(fonts, "wp-bold", b, i, None);
+        }
+        return;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Some((bytes, index)) = load_system_face(&[("SFNS.ttf", 0)]) {
+            for (key, w) in [("wp-reg", 400.0), ("wp-med", 500.0), ("wp-semi", 600.0), ("wp-bold", 700.0)] {
+                insert_font(fonts, key, bytes.clone(), index, Some(w));
+            }
+            return;
+        }
+        if let Some((b, i)) = load_system_face(&[("Helvetica.ttc", 0)]) {
+            for key in ["wp-reg", "wp-med", "wp-semi", "wp-bold"] {
+                insert_font(fonts, key, b.clone(), i, None);
+            }
+        }
+        return;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some((b, i)) = load_system_face(&[("NotoSans-Regular.ttf", 0), ("DejaVuSans.ttf", 0)]) {
+            insert_font(fonts, "wp-reg", b.clone(), i, None);
+            insert_font(fonts, "wp-med", b, i, None);
+        }
+        if let Some((b, i)) = load_system_face(&[("NotoSans-SemiBold.ttf", 0), ("NotoSans-Bold.ttf", 0), ("DejaVuSans-Bold.ttf", 0)]) {
+            insert_font(fonts, "wp-semi", b.clone(), i, None);
+            insert_font(fonts, "wp-bold", b, i, None);
+        }
+    }
+}
+
+/// 字体栈：系统原生英文字体 → 系统原生中文字体 → egui 自带符号字体。
+/// 不再内嵌任何字体文件；全部找不到时由 egui 的系统字体 provider 兜底。
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
 
-    fonts.font_data.insert(
-        "wp-reg".to_owned(),
-        Arc::new(FontData::from_static(include_bytes!(
-            "../assets/fonts/Inter-Regular.ttf"
-        ))),
-    );
-    fonts.font_data.insert(
-        "wp-med".to_owned(),
-        Arc::new(FontData::from_static(include_bytes!(
-            "../assets/fonts/Inter-Medium.ttf"
-        ))),
-    );
-    fonts.font_data.insert(
-        "wp-semi".to_owned(),
-        Arc::new(FontData::from_static(include_bytes!(
-            "../assets/fonts/Inter-SemiBold.ttf"
-        ))),
-    );
-    fonts.font_data.insert(
-        "wp-bold".to_owned(),
-        Arc::new(FontData::from_static(include_bytes!(
-            "../assets/fonts/Inter-Bold.ttf"
-        ))),
-    );
+    load_latin_fonts(&mut fonts);
 
     // 中文字体：优先安装目录 fonts/ 下的字体，其次各平台系统字体目录
-    // （Windows 微软雅黑 / macOS 苹方 / Linux 思源黑体）。
-    // 全部找不到时由 egui 的系统字体 provider 自动回退，不会出现方块字。
-    let cjk_reg = load_system_font(CJK_FONT_NAMES);
-    let cjk_bold = load_system_font(CJK_FONT_NAMES_BOLD).or_else(|| cjk_reg.clone());
-    if let Some(b) = cjk_reg {
-        fonts
-            .font_data
-            .insert("wp-cjk".to_owned(), Arc::new(FontData::from_owned(b)));
+    // （Windows 微软雅黑 UI / macOS 苹方 / Linux 思源黑体）。
+    let cjk_reg = load_system_face(CJK_FONT_NAMES);
+    let cjk_bold = load_system_face(CJK_FONT_NAMES_BOLD).or_else(|| cjk_reg.clone());
+    if let Some((b, i)) = cjk_reg {
+        insert_font(&mut fonts, "wp-cjk", b, i, None);
     }
-    if let Some(b) = cjk_bold {
-        fonts
-            .font_data
-            .insert("wp-cjk-bold".to_owned(), Arc::new(FontData::from_owned(b)));
+    if let Some((b, i)) = cjk_bold {
+        insert_font(&mut fonts, "wp-cjk-bold", b, i, None);
+    }
+
+    // 等宽：系统等宽字体（Windows: Cascadia Mono / Consolas；macOS: Menlo；Linux: DejaVu Sans Mono）
+    let mono_candidates: &[(&str, u32)] = &[
+        ("CascadiaMono.ttf", 0),
+        ("consola.ttf", 0),
+        ("Menlo.ttc", 0),
+        ("DejaVuSansMono.ttf", 0),
+        ("LiberationMono-Regular.ttf", 0),
+    ];
+    if let Some((b, i)) = load_system_face(mono_candidates) {
+        insert_font(&mut fonts, "wp-mono", b, i, None);
     }
 
     let make_family = |fonts: &FontDefinitions, latin: &str, cjk: &str| -> Vec<String> {
@@ -946,28 +1028,36 @@ fn install_fonts(ctx: &egui::Context) {
 
     let reg = make_family(&fonts, "wp-reg", "wp-cjk");
     let med = make_family(&fonts, "wp-med", "wp-cjk");
-    let semi = make_family(&fonts, "wp-semi", "wp-cjk-bold");
+    // 半粗（界面小标题 / 按钮）：中文回退到常规字重。Windows 的微软雅黑没有 Medium 字重，
+    // 直接落到 Bold 在 12–13px 下笔画会粘连发糊（深色主题更明显）；层级改由字号、颜色、留白与英文半粗体现。
+    let semi = make_family(&fonts, "wp-semi", "wp-cjk");
     let bold_f = make_family(&fonts, "wp-bold", "wp-cjk-bold");
 
-    fonts.families.insert(FontFamily::Proportional, reg.clone());
-    fonts.families.insert(
-        FontFamily::Name(FAM_REGULAR.into()),
-        make_family(&fonts, "wp-reg", "wp-cjk"),
-    );
+    let fallback = if reg.is_empty() { fonts.families[&FontFamily::Proportional].clone() } else { reg.clone() };
+    fonts.families.insert(FontFamily::Proportional, fallback.clone());
     fonts
         .families
-        .insert(FontFamily::Name(FAM_MEDIUM.into()), med);
+        .insert(FontFamily::Name(FAM_REGULAR.into()), fallback);
     fonts
         .families
-        .insert(FontFamily::Name(FAM_SEMIBOLD.into()), semi);
+        .insert(FontFamily::Name(FAM_MEDIUM.into()), if med.is_empty() { reg.clone() } else { med });
     fonts
         .families
-        .insert(FontFamily::Name(FAM_BOLD.into()), bold_f);
+        .insert(FontFamily::Name(FAM_SEMIBOLD.into()), if semi.is_empty() { reg.clone() } else { semi });
     fonts
         .families
-        .entry(FontFamily::Monospace)
-        .or_default()
-        .push("wp-cjk".to_owned());
+        .insert(FontFamily::Name(FAM_BOLD.into()), if bold_f.is_empty() { reg.clone() } else { bold_f });
+
+    // 等宽族：系统等宽字体在前，中文回退在后（egui 自带 Hack 保留为最后兜底）
+    let has_mono = fonts.font_data.contains_key("wp-mono");
+    let has_cjk = fonts.font_data.contains_key("wp-cjk");
+    let mono = fonts.families.entry(FontFamily::Monospace).or_default();
+    if has_mono {
+        mono.insert(0, "wp-mono".to_owned());
+    }
+    if has_cjk {
+        mono.push("wp-cjk".to_owned());
+    }
 
     ctx.set_fonts(fonts);
 }
@@ -1814,7 +1904,9 @@ pub fn segmented(ui: &mut Ui, options: &[&str], selected: &mut usize) -> bool {
     let seg_w = (max_w + 24.0).max(52.0);
     let total_w = seg_w * options.len() as f32;
     let h = 26.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(total_w, h), Sense::hover());
+    // 用自动分配的控件 id 作为分段 id 的基：ui.id() 是 scope id，同层多个分段控件会撞 id，
+    // 后登记的会覆盖先登记的交互区（设置里的主题选择器就被下面的行覆盖过）。
+    let (rect, track) = ui.allocate_exact_size(vec2(total_w, h), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(8), self::control_track());
     let mut changed = false;
@@ -1823,7 +1915,7 @@ pub fn segmented(ui: &mut Ui, options: &[&str], selected: &mut usize) -> bool {
             pos2(rect.left() + i as f32 * seg_w, rect.top()),
             vec2(seg_w, h),
         );
-        let rid = ui.id().with(("seg", i));
+        let rid = track.id.with(("seg", i));
         let resp = ui.interact(seg, rid, Sense::click());
         if i == *selected {
             let inner = seg.shrink2(vec2(2.0, 2.0));
@@ -2063,7 +2155,7 @@ pub fn modal<R>(
 
 /// 弹窗标题：大标题 + 可选副标题
 pub fn modal_header(ui: &mut Ui, title: &str, subtitle: &str) {
-    ui.label(egui::RichText::new(title).font(semibold(17.0)).color(self::text()));
+    ui.label(egui::RichText::new(title).font(bold(17.0)).color(self::text()));
     if !subtitle.is_empty() {
         ui.add_space(4.0);
         ui.label(
@@ -2255,16 +2347,18 @@ pub fn icon_rgba(px: u32) -> Option<(Vec<u8>, u32, u32)> {
 }
 
 #[cfg(test)]
+pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
 mod appearance_tests {
     use super::*;
-    use std::sync::Mutex;
 
     /// 主题状态是全局的：本模块测试串行执行，避免互相改写当前色板
-    static LOCK: Mutex<()> = Mutex::new(());
+
 
     #[test]
     fn appearance_follows_system_theme_and_switches_palette() {
-        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // 浅色
         set_dark_mode(false);
         assert_eq!(window_bg(), Color32::from_rgb(0xF5, 0xF5, 0xF7));
@@ -2301,7 +2395,7 @@ mod appearance_tests {
 
     #[test]
     fn theme_registry_lists_gold_and_normalizes_keys() {
-        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // 注册表包含黑金，新增主题只需加 Palette + 入表
         assert!(themes().iter().any(|p| p.key == "gold" && p.name == "黑金"));
         assert_eq!(normalize_key("GOLD"), "gold");
@@ -2342,3 +2436,4 @@ mod appearance_tests {
         set_dark_mode(false);
     }
 }
+

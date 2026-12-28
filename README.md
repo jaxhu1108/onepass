@@ -10,7 +10,7 @@
 onepass/
 ├── windows/                OnePass 2.3 Rust 工程（Windows + macOS 多端共用本体）
 │   ├── src/                应用源码（界面、KDBX、Auto-Type、URL 匹配、序列引擎、云同步客户端等）
-│   ├── assets/             图标与内嵌字体（Inter，OFL）
+│   ├── assets/             应用图标（icon.png / icon.ico / 源图）
 │   ├── installer/          Inno Setup 安装包脚本
 │   ├── scripts/            build.ps1（Windows 一键构建）、build-macos.sh（macOS .app 打包）、check-build-macos.sh
 │   ├── tools/              图标生成（gen_icon.cjs，派生各尺寸与 macOS 留白母版）、资源注入脚本
@@ -26,7 +26,7 @@ onepass/
 
 Rust 编写的本地密码管理器，一份源码编译到 Windows（单文件原生 exe + Inno Setup 安装包）与 macOS（`OnePass.app`，Metal 图形后端），默认不启用云同步，仅启动时向自建更新服务器查询版本（可在设置中关闭）；可在设置中显式启用端到端零知识云同步。
 
-- **界面**：Apple HIG 风格主题（macOS 原生标题栏与交通灯；Windows 无边框窗口 + 右上角 Windows 风格最小化 / 最大化 / 关闭按钮；毛玻璃侧边栏、卡片式编辑器、模态 Sheet、Toast），内嵌 Inter 字体 + 系统微软雅黑回退
+- **界面**：Apple HIG 风格主题（macOS 原生标题栏与交通灯；Windows 无边框窗口 + 右上角 Windows 风格最小化 / 最大化 / 关闭按钮；毛玻璃侧边栏、卡片式编辑器、模态 Sheet、Toast），界面字体使用系统原生字体（Windows 10 Segoe UI + 微软雅黑 UI，Windows 11 Segoe UI Variable + 微软雅黑 UI，macOS SF Pro + 苹方）
 - **数据库**：读写 KDBX 3.1 / 4.0 / 4.1，保存为 KDBX 4.1（Argon2id + AES-256）；支持主密码、密钥文件（XML v2 / XML v1 / 二进制）、两者组合；可在应用内生成密钥文件、更改主密钥
 - **Auto-Type**：全局热键 Windows `Ctrl+Alt+X` / macOS `Option+Command+X`（`⌥⌘X`）；窗口关联（精确 / 通配 / 正则 / 专属序列）、标题、网址、主机名（可注册域名 + 边界校验）、标签五类匹配规则；多候选选择弹窗、执行前确认、目标窗口切换自动中止
 - **自动输入方案**：在条目 / 分组 / 全局三层用「步骤 + 条件」定制自动输入——输入文本（占位符）、等待、清空输入框，每步可按窗口标题 / 网址 / 标签 / 字段条件跳过；子层跟随上层、可「单独设置」或「恢复跟随」，编辑器实时显示当前生效方案、来源、影响范围与预检结果；执行前确认列出将执行 / 将跳过的步骤，执行中顶部进度卡可「停止输入」，结束后给出完成 / 跳过 / 停止 / 失败位置与建议；方案随 KDBX `custom_data` 加密保存并参与同步合并（旧版自定义序列仍兼容）
@@ -43,7 +43,7 @@ Rust 编写的本地密码管理器，一份源码编译到 Windows（单文件�
 ```powershell
 cd windows
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
-# 产物：windows\dist\onepass-portable.exe、windows\dist\OnePass-Setup-2.4.1.exe（带卸载）
+# 产物：windows\dist\onepass-portable.exe、windows\dist\OnePass-Setup-2.4.2.exe（带卸载）
 # 可选参数：-SkipTests 跳过单元测试；-SkipInstaller 只生成便携版
 ```
 
@@ -54,7 +54,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 ./scripts/build-macos.sh --skip-tests # 跳过测试；--universal 构建 x86_64 + arm64 通用包
 ```
 
-下载：本地构建产物 `windows/dist/OnePass-Setup-2.4.1.exe`（安装包）/ `windows/dist/onepass-portable.exe`（便携版）；GitHub Release 见 [Releases](https://github.com/jaxhu1108/onepass/releases)（v2.0.1 为启动自诊断修复版；v2.1 新增云同步客户端与 Vulkan 启动崩溃修复；v2.2 补齐双端平台能力、云同步合并/重试/历史恢复与发行流水线；v2.2.1 修复 Auto-Type 抢焦点进地址栏问题——页面网址探测改为只读，macOS 包改为 Intel + Apple Silicon 通用；v2.3 解锁页新增「从同步服务器获取…」，新设备可直接从云端拉取密码库初始化；v2.3.1 修复 macOS 辅助功能授权检测——打包时对 `.app` 签名，未授权时弹系统原生授权提示并支持重新检测；v2.3.2 用免费自签名证书替代付费 Developer ID——同证书签名的后续版本保留辅助功能授权，并新增设置页「清除旧授权并重新申请」；v2.3.3 修复 macOS 与 Windows 不同步——编辑条目刷新修改时间、同时间戳合并采用远端、移动与删除按墓碑传播、上传/拉取前自动落盘、保存后自动上传默认开启、解锁自动拉取更新；v2.3.4 macOS 改用系统原生圆角窗口与原生交通灯、主界面新增快捷同步入口（工具栏「同步」按钮 / 侧栏底部状态行 / ⋯ 菜单「立即同步」）、修复 macOS 点击条目网址无法调用默认浏览器；v2.3.5 修复连按保存键反复重写文件并上传重复云端版本——没有未保存修改时不写盘、不上传，上传前兜底校验本地文件与已同步基线一致则跳过；v2.3.6 界面自动跟随系统浅色 / 深色外观——macOS 与 Windows 均按系统模式即时切换整套深色 / 浅色主题，无需重启或手动设置；v2.3.7 新增「自动输入方案」——条目 / 分组 / 全局三层用「步骤 + 条件」定制自动输入，支持占位符、等待、清空输入框、按窗口标题 / 网址 / 标签 / 字段条件跳过、继承与恢复跟随、执行前预览与确认、执行中进度与停止、结束报告；方案随 KDBX 加密保存与同步；v2.3.8 修复「方案怎么用？」帮助弹窗一片空白、按钮跑到卡片中间——改为正文滚动区在上、按钮行在下，「知道了」贴在卡片底部右侧，并新增 2 项渲染回归测试；v2.3.9 macOS 端移除右上角菜单栏（状态栏）图标——不再创建托盘，关闭窗口即退出、最小化到 Dock，设置中的托盘选项与「隐藏到托盘」在无托盘时隐藏，Windows 托盘不变；v2.3.10 Windows 端窗口控制区改为右上角 Windows 风格最小化 / 最大化·还原 / 关闭按钮，不再与左上角工具栏按钮重叠，工具栏右侧控件为窗口按钮让位；v2.3.11 新增应用内更新——设置 → 软件更新 / 启动时检查更新，发现新版本在工具栏与设置页提示，确认后自动下载、校验 SHA-256 并安装重启（Windows 便携版替换 exe / 安装包静默升级 / macOS 替换 OnePass.app；发布流水线同时上传更新服务器）；v2.3.12 更新测试包（版本号升级与更新服务器上传修复）；v2.3.13 新增桌面端两步验证（TOTP）——条目卡片实时验证码与倒计时、一键复制与列表右键复制、Auto-Type `{TOTP}`、KeePass `otp` 字段兼容与云同步合并；v2.4.0 更名为 OnePass（原 WinPass）并公开源码仓库——程序 / 安装包 / 数据目录改为 OnePass，首次启动自动读取原 WinPass 配置，更新服务器地址不再入库、改为构建时注入；v2.4.1 新增外观主题——设置 → 外观可选「跟随系统 / 浅色 / 深色 / 黑金」（炭黑底 + 香槟金），切换即时生效，主题数据驱动、后续主题只需登记一份色板）），详见 [`windows/README.md`](windows/README.md)。
+下载：本地构建产物 `windows/dist/OnePass-Setup-2.4.2.exe`（安装包）/ `windows/dist/onepass-portable.exe`（便携版）；GitHub Release 见 [Releases](https://github.com/jaxhu1108/onepass/releases)（v2.0.1 为启动自诊断修复版；v2.1 新增云同步客户端与 Vulkan 启动崩溃修复；v2.2 补齐双端平台能力、云同步合并/重试/历史恢复与发行流水线；v2.2.1 修复 Auto-Type 抢焦点进地址栏问题——页面网址探测改为只读，macOS 包改为 Intel + Apple Silicon 通用；v2.3 解锁页新增「从同步服务器获取…」，新设备可直接从云端拉取密码库初始化；v2.3.1 修复 macOS 辅助功能授权检测——打包时对 `.app` 签名，未授权时弹系统原生授权提示并支持重新检测；v2.3.2 用免费自签名证书替代付费 Developer ID——同证书签名的后续版本保留辅助功能授权，并新增设置页「清除旧授权并重新申请」；v2.3.3 修复 macOS 与 Windows 不同步——编辑条目刷新修改时间、同时间戳合并采用远端、移动与删除按墓碑传播、上传/拉取前自动落盘、保存后自动上传默认开启、解锁自动拉取更新；v2.3.4 macOS 改用系统原生圆角窗口与原生交通灯、主界面新增快捷同步入口（工具栏「同步」按钮 / 侧栏底部状态行 / ⋯ 菜单「立即同步」）、修复 macOS 点击条目网址无法调用默认浏览器；v2.3.5 修复连按保存键反复重写文件并上传重复云端版本——没有未保存修改时不写盘、不上传，上传前兜底校验本地文件与已同步基线一致则跳过；v2.3.6 界面自动跟随系统浅色 / 深色外观——macOS 与 Windows 均按系统模式即时切换整套深色 / 浅色主题，无需重启或手动设置；v2.3.7 新增「自动输入方案」——条目 / 分组 / 全局三层用「步骤 + 条件」定制自动输入，支持占位符、等待、清空输入框、按窗口标题 / 网址 / 标签 / 字段条件跳过、继承与恢复跟随、执行前预览与确认、执行中进度与停止、结束报告；方案随 KDBX 加密保存与同步；v2.3.8 修复「方案怎么用？」帮助弹窗一片空白、按钮跑到卡片中间——改为正文滚动区在上、按钮行在下，「知道了」贴在卡片底部右侧，并新增 2 项渲染回归测试；v2.3.9 macOS 端移除右上角菜单栏（状态栏）图标——不再创建托盘，关闭窗口即退出、最小化到 Dock，设置中的托盘选项与「隐藏到托盘」在无托盘时隐藏，Windows 托盘不变；v2.3.10 Windows 端窗口控制区改为右上角 Windows 风格最小化 / 最大化·还原 / 关闭按钮，不再与左上角工具栏按钮重叠，工具栏右侧控件为窗口按钮让位；v2.3.11 新增应用内更新——设置 → 软件更新 / 启动时检查更新，发现新版本在工具栏与设置页提示，确认后自动下载、校验 SHA-256 并安装重启（Windows 便携版替换 exe / 安装包静默升级 / macOS 替换 OnePass.app；发布流水线同时上传更新服务器）；v2.3.12 更新测试包（版本号升级与更新服务器上传修复）；v2.3.13 新增桌面端两步验证（TOTP）——条目卡片实时验证码与倒计时、一键复制与列表右键复制、Auto-Type `{TOTP}`、KeePass `otp` 字段兼容与云同步合并；v2.4.0 更名为 OnePass（原 WinPass）并公开源码仓库——程序 / 安装包 / 数据目录改为 OnePass，首次启动自动读取原 WinPass 配置，更新服务器地址不再入库、改为构建时注入；v2.4.1 新增外观主题——设置 → 外观可选「跟随系统 / 浅色 / 深色 / 黑金」（炭黑底 + 香槟金），切换即时生效，主题数据驱动、后续主题只需登记一份色板；v2.4.2 修复设置中外观主题等分段控件无法点击的问题（egui 作用域 id 冲突）；界面字体改用系统原生字体——Windows 10 为 Segoe UI + 微软雅黑 UI、Windows 11 为 Segoe UI Variable + 微软雅黑 UI、macOS 为 SF Pro + 苹方，不再内嵌 Inter，字号统一取整数像素更清晰），详见 [`windows/README.md`](windows/README.md)。
 
 完整功能、快捷键、序列与匹配规则说明见 [`windows/README.md`](windows/README.md)。
 
@@ -93,5 +93,5 @@ OnePass 的客户端代码全部开源，密码库在本机保存；不开源的
 
 ## 许可与第三方
 
-- `windows/` 第三方组件：egui / eframe（MIT / Apache-2.0）、keepass-rs（MIT）、Inter 字体（SIL OFL 1.1）、tray-icon + muda、rfd、arboard、zeroize、image、rand、directories、serde、url、regex、base64、sha2、windows-sys，详见 [`windows/README.md`](windows/README.md)
+- `windows/` 第三方组件：egui / eframe（MIT / Apache-2.0）、keepass-rs（MIT）、tray-icon + muda、rfd、arboard、zeroize、image、rand、directories、serde、url、regex、base64、sha2、windows-sys，详见 [`windows/README.md`](windows/README.md)
 - 纪念仓库：[jaxhu1108/MacPass](https://github.com/jaxhu1108/MacPass)（fork 自 [MacPass/MacPass](https://github.com/MacPass/MacPass)）
