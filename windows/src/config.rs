@@ -35,6 +35,8 @@ pub struct AppConfig {
     pub sync: SyncConfig,
     /// 启动时向更新服务器检查新版本
     pub auto_check_update: bool,
+    /// 外观主题：`system`（跟随系统）/ `light` / `dark` / `gold`（黑金）等，见 `theme::THEMES`
+    pub theme: String,
 }
 
 /// 云同步配置（持久化到 config.json）
@@ -110,6 +112,7 @@ impl Default for AppConfig {
             gen_opts: GenOptions::default(),
             sync: SyncConfig::default(),
             auto_check_update: true,
+            theme: crate::theme::SYSTEM_KEY.to_owned(),
         }
     }
 }
@@ -256,5 +259,21 @@ mod tests {
         let off = r#"{"sync":{"enabled":true,"auto_sync_on_save":false,"config_rev":1}}"#;
         let cfg = serde_json::from_str::<AppConfig>(off).unwrap().migrate();
         assert!(!cfg.sync.auto_sync_on_save, "用户手动关闭后不应反复改回开启");
+    }
+
+    #[test]
+    fn theme_defaults_to_system_and_roundtrips() {
+        // 旧配置没有 theme 字段：回落为跟随系统
+        let old = r#"{"recent_files":["a.kdbx"],"auto_lock_minutes":5}"#;
+        let c: AppConfig = serde_json::from_str(old).unwrap();
+        assert_eq!(c.theme, "system");
+        assert_eq!(AppConfig::default().theme, "system");
+
+        // 选择黑金后能保存并读回
+        let mut c = AppConfig::default();
+        c.theme = "gold".into();
+        let json = serde_json::to_string(&c).unwrap();
+        let back: AppConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.theme, "gold");
     }
 }

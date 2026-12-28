@@ -461,6 +461,7 @@ impl OnePassApp {
             spawn_tray_bridge(ctx.clone(), Arc::clone(&tray_queue));
         }
         let config = AppConfig::load();
+        theme::apply_appearance(&ctx, &config.theme);
         let sync_token_input = config.sync.token.clone();
         let autotype = autotype::start(ctx.clone(), config.autotype_enabled);
         let login_path = config.recent_files.first().cloned().unwrap_or_default();
@@ -4585,6 +4586,17 @@ impl OnePassApp {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
 
+                    c |= section_card(ui, "外观", |ui| {
+                        let mut key = self.config.theme.clone();
+                        let changed = theme::appearance_picker(ui, &mut key);
+                        if changed {
+                            self.config.theme = key;
+                        }
+                        changed
+                    });
+
+                    ui.add_space(10.0);
+
                     c |= section_card(ui, "通用", |ui| {
                         let mut ch = false;
                         // 托盘相关选项只在有系统托盘时显示（macOS 不创建菜单栏图标）
@@ -5926,7 +5938,7 @@ fn menu_item(ui: &mut Ui, icon: Icon, label: &str, shortcut: &str) -> Response {
     if hovered {
         painter.rect_filled(rect.shrink2(vec2(2.0, 0.0)), CornerRadius::same(6), theme::accent());
     }
-    let fg = if hovered { Color32::WHITE } else { theme::text() };
+    let fg = if hovered { theme::on_accent() } else { theme::text() };
     theme::draw_icon(
         &painter,
         icon,
@@ -5948,7 +5960,7 @@ fn menu_item(ui: &mut Ui, icon: Icon, label: &str, shortcut: &str) -> Response {
             shortcut,
             theme::regular(11.5),
             if hovered {
-                Color32::from_white_alpha(210)
+                theme::on_accent_alpha(210)
             } else {
                 theme::text3()
             },
@@ -6061,9 +6073,9 @@ fn sidebar_row(
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
     let painter = ui.painter().clone();
     let hovered = resp.hovered();
-    let fg = if selected { Color32::WHITE } else { theme::text() };
+    let fg = if selected { theme::on_accent() } else { theme::text() };
     let fg2 = if selected {
-        Color32::from_white_alpha(205)
+        theme::on_accent_alpha(205)
     } else {
         theme::text2()
     };
@@ -6148,7 +6160,7 @@ fn entry_row(ui: &mut Ui, title: &str, sub: &str, selected: bool) -> Response {
         ic,
         14.0,
         if selected {
-            Color32::from_white_alpha(46)
+            theme::on_accent_alpha(46)
         } else {
             theme::accent_soft()
         },
@@ -6158,7 +6170,7 @@ fn entry_row(ui: &mut Ui, title: &str, sub: &str, selected: bool) -> Response {
         Icon::Key,
         ic,
         14.0,
-        if selected { Color32::WHITE } else { theme::accent() },
+        if selected { theme::on_accent() } else { theme::accent() },
     );
     let t = if title.trim().is_empty() {
         "（无标题）"
@@ -6170,7 +6182,7 @@ fn entry_row(ui: &mut Ui, title: &str, sub: &str, selected: bool) -> Response {
         Align2::LEFT_CENTER,
         truncate(t, 16),
         theme::semibold(13.5),
-        if selected { Color32::WHITE } else { theme::text() },
+        if selected { theme::on_accent() } else { theme::text() },
     );
     painter.text(
         pos2(rect.left() + 44.0, rect.top() + 36.0),
@@ -6178,7 +6190,7 @@ fn entry_row(ui: &mut Ui, title: &str, sub: &str, selected: bool) -> Response {
         truncate(sub, 21),
         theme::regular(11.5),
         if selected {
-            Color32::from_white_alpha(210)
+            theme::on_accent_alpha(210)
         } else {
             theme::text2()
         },

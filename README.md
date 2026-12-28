@@ -67,6 +67,14 @@ macOS 端不再单独维护第二套客户端，直接由 `windows/` 下的 Rust
 - 平台差异：Auto-Type、全局热键、单实例在 macOS 上为**降级实现**（能用但不完整）；macOS 不创建菜单栏图标，关闭窗口即退出、最小化到 Dock，详见 [`docs/development.md`](docs/development.md) §7「已知平台差异表」
 - 最低系统：macOS 11.0+，需 Xcode Command Line Tools
 
+## 为什么不开源后端 / 同步服务
+
+OnePass 的客户端代码全部开源，密码库在本机保存；不开源的是后端与同步服务的实现。云同步不是使用密码管理器的前提，不启用时，KDBX 数据库和密钥只留在你的设备。开启后，客户端按公开接口与服务器通信，同步服务负责存取和版本协作，不应成为你必须先信任某个服务商才能使用密码库的门槛。这是产品原则，不是把密码相关能力藏起来：客户端代码可审阅，同步接口也公开；服务端实现则不是我们希望用户依赖或审查的产品核心。
+
+同步服务是实现，不是标准。希望自建的开发者可以依据 [`docs/sync-api.md`](docs/sync-api.md) 或 [`docs/sync-api.openapi.yaml`](docs/sync-api.openapi.yaml) 实现兼容服务，再在客户端「设置 → 云同步」填写自己的服务器地址与访问令牌接入。这条路径是可选的开发者入口，并非日常使用要求。有关边界与设计取舍，见[详细说明](docs/why-no-backend.md)。
+
+你的密码就是你的。不属于任何人。OnePass，由你 Pass。
+
 ## 共享文档（`docs/`）
 
 - [`docs/development.md`](docs/development.md)：**开发指南** —— Windows（GNU / MSVC）与 macOS 环境准备、日常命令、打包分发、跨平台适配写法（cfg 与平台命令分派）、已知平台差异表、CI 说明、常见坑排查

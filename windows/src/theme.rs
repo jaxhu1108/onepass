@@ -1,4 +1,8 @@
-//! 主题：Apple Human Interface Guidelines（macOS 浅色外观）在 egui 中的落地。
+//! 主题：Apple Human Interface Guidelines 在 egui 中的落地，内置浅色 / 深色 / 黑金三套色板。
+//!
+//! 主题系统是数据驱动的：每套主题 = 一个 `Palette` 常量（全部语义色），登记在 `THEMES` 表里；
+//! 界面只通过本模块的语义色函数取色。新增主题只需写一个 `Palette` 并加入 `THEMES`，
+//! 设置里的「外观主题」选择行（`appearance_picker`）会自动多出一项。
 //!
 //! 规范要点（取自 Apple HIG）：
 //!   - 字体：正文 13pt，最小 11pt，避免细字重（Regular / Medium / Semibold / Bold）；
@@ -12,89 +16,464 @@
 //!   - 工具栏：不过载，低频操作收进「⋯」溢出菜单。
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicI8, AtomicUsize, Ordering};
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, FontData, FontDefinitions, FontFamily, FontId,
+    self, Align, Align2, Color32, CornerRadius, CursorIcon, FontData, FontDefinitions, FontFamily, FontId,
     Id, Layout, Margin, Painter, Pos2, Rect, Response, Sense, Shadow, Shape, Stroke, StrokeKind,
     TextStyle, Ui, Visuals, pos2, vec2,
 };
 
-// ============================ 语义色（浅色 / 深色自动适配） ============================
+// ============================ 主题色板（浅色 / 深色 / 黑金 …） ============================
+//
+// 一套主题 = 一个 `Palette` 常量（全部语义色 + 元信息），登记在 `THEMES` 表里。
+// 界面与组件只通过下面的语义色函数取色，不直接写死颜色；
+// 以后新增主题只需：写一个 `Palette` 常量 → 加进 `THEMES` → 设置里的「外观主题」自动多出一项。
 
-/// 当前是否为深色外观（跟随操作系统；macOS 深色 / Windows 深色模式）
-static DARK_MODE: AtomicBool = AtomicBool::new(false);
+/// 一套主题的完整语义色板 + 元信息
+#[derive(Clone, Copy)]
+pub struct Palette {
+    /// 配置里保存的标识（config.json 的 `theme` 字段）
+    pub key: &'static str,
+    /// 设置里显示的名称
+    pub name: &'static str,
+    /// 设置里的一行说明
+    pub hint: &'static str,
+    /// 是否为深色型主题（跟随系统时决定选深色还是浅色底，也决定 egui 主题槽）
+    pub dark: bool,
 
-/// 当前是否为深色外观
+    pub window_bg: Color32,
+    pub card: Color32,
+    pub sep: Color32,
+    pub border: Color32,
+    pub text: Color32,
+    pub text2: Color32,
+    pub text3: Color32,
+    pub accent: Color32,
+    pub accent_hover: Color32,
+    pub accent_pressed: Color32,
+    pub accent_soft: Color32,
+    pub accent_soft_hi: Color32,
+    /// 强调色实心底（选中行 / 主按钮）上的文字与图标色
+    pub on_accent: Color32,
+    pub danger: Color32,
+    pub danger_hover: Color32,
+    pub danger_pressed: Color32,
+    pub danger_soft: Color32,
+    pub danger_soft_hover: Color32,
+    pub danger_soft_pressed: Color32,
+    pub ok: Color32,
+    pub warn: Color32,
+    pub warn_soft: Color32,
+    pub field_bg: Color32,
+    pub field_soft: Color32,
+    pub toast_bg: Color32,
+    pub sidebar_bg: Color32,
+    pub toolbar_bg: Color32,
+    pub list_bg: Color32,
+    pub subtle_surface: Color32,
+    pub info_text: Color32,
+    pub error_text: Color32,
+    pub tag_text: Color32,
+    pub disabled_fill: Color32,
+    pub disabled_soft_fill: Color32,
+    pub disabled_fg: Color32,
+    pub secondary_hover: Color32,
+    pub secondary_pressed: Color32,
+    pub control_track: Color32,
+    pub toggle_off: Color32,
+    pub toggle_off_knob: Color32,
+    pub toggle_on_knob: Color32,
+    pub checkbox_border: Color32,
+    /// 悬停 / 按下 / 分隔线的叠加色基色（浅色底用黑、深色底用白、黑金用暖金）
+    pub overlay: Color32,
+    /// 窗口背景上的三团柔和色晕（让半透明侧栏有层次感）
+    pub backdrop: [Color32; 3],
+    /// 每层色晕的透明度（叠加 10 层）
+    pub backdrop_alpha: u8,
+    /// 文本选中高亮底色
+    pub selection_bg: Color32,
+    /// egui 自带控件（输入框 / 滚动条等）悬停 / 按下底色
+    pub hover_bg: Color32,
+    pub active_bg: Color32,
+    /// 窗口与弹出层阴影的不透明度
+    pub shadow_alpha: u8,
+    pub popup_shadow_alpha: u8,
+}
+
+const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+/// 常量半透明色（编译期按预乘 alpha 计算，与 egui `from_rgba_unmultiplied` 同义）
+const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
+    const fn pm(v: u8, a: u8) -> u8 {
+        ((v as u16 * a as u16 + 127) / 255) as u8
+    }
+    Color32::from_rgba_premultiplied(pm(r, a), pm(g, a), pm(b, a), a)
+}
+
+/// 浅色（Apple HIG 浅色外观，系统默认）
+pub static LIGHT: Palette = Palette {
+    key: "light",
+    name: "浅色",
+    hint: "明亮清爽的浅色外观",
+    dark: false,
+    window_bg: rgb(0xF5, 0xF5, 0xF7),
+    card: Color32::WHITE,
+    sep: rgb(0xE5, 0xE5, 0xEA),
+    border: rgb(0xD1, 0xD1, 0xD6),
+    text: rgb(0x1D, 0x1D, 0x1F),
+    text2: rgb(0x6E, 0x6E, 0x73),
+    text3: rgb(0x8E, 0x8E, 0x93),
+    accent: rgb(0x00, 0x7A, 0xFF),
+    accent_hover: rgb(0x1A, 0x88, 0xFF),
+    accent_pressed: rgb(0x00, 0x62, 0xCC),
+    accent_soft: rgb(0xE8, 0xF2, 0xFF),
+    accent_soft_hi: Color32::WHITE,
+    on_accent: Color32::WHITE,
+    danger: rgb(0xFF, 0x3B, 0x30),
+    danger_hover: rgb(0xFF, 0x52, 0x48),
+    danger_pressed: rgb(0xD7, 0x00, 0x15),
+    danger_soft: rgb(0xFF, 0xEE, 0xED),
+    danger_soft_hover: rgb(0xFF, 0xE4, 0xE2),
+    danger_soft_pressed: rgb(0xFF, 0xDC, 0xD9),
+    ok: rgb(0x34, 0xC7, 0x59),
+    warn: rgb(0xFF, 0x95, 0x00),
+    warn_soft: rgb(0xFF, 0xF5, 0xE3),
+    field_bg: Color32::WHITE,
+    field_soft: rgb(0xE9, 0xE9, 0xEE),
+    toast_bg: rgb(0x2C, 0x2C, 0x2E),
+    sidebar_bg: rgba(0xF3, 0xF3, 0xF7, 0xDC),
+    toolbar_bg: rgba(0xF7, 0xF7, 0xFA, 0xE6),
+    list_bg: rgb(0xFB, 0xFB, 0xFD),
+    subtle_surface: rgb(0xF7, 0xF7, 0xFA),
+    info_text: rgb(0x0A, 0x4A, 0x99),
+    error_text: rgb(0xB3, 0x26, 0x1E),
+    tag_text: rgb(0x0A, 0x5B, 0xC2),
+    disabled_fill: rgb(0xE9, 0xE9, 0xEE),
+    disabled_soft_fill: rgb(0xF5, 0xF5, 0xF7),
+    disabled_fg: rgb(0xA8, 0xA8, 0xAE),
+    secondary_hover: rgb(0xF6, 0xF6, 0xF8),
+    secondary_pressed: rgb(0xE4, 0xE4, 0xEA),
+    control_track: rgb(0xE4, 0xE4, 0xEA),
+    toggle_off: rgb(0xE3, 0xE3, 0xE8),
+    toggle_off_knob: Color32::WHITE,
+    toggle_on_knob: Color32::WHITE,
+    checkbox_border: rgb(0xBC, 0xBC, 0xC2),
+    overlay: Color32::BLACK,
+    backdrop: [
+        rgb(0x4A, 0x8D, 0xFF),
+        rgb(0x8A, 0x6D, 0xFF),
+        rgb(0x3F, 0xBF, 0xD4),
+    ],
+    backdrop_alpha: 5,
+    selection_bg: rgba(0, 122, 255, 70),
+    hover_bg: rgb(0xF2, 0xF2, 0xF7),
+    active_bg: rgb(0xE6, 0xE6, 0xEC),
+    shadow_alpha: 70,
+    popup_shadow_alpha: 45,
+};
+
+/// 深色（Apple HIG 深色外观）
+pub static DARK: Palette = Palette {
+    key: "dark",
+    name: "深色",
+    hint: "沉稳的深色外观",
+    dark: true,
+    window_bg: rgb(0x1E, 0x1E, 0x20),
+    card: rgb(0x2C, 0x2C, 0x2E),
+    sep: rgb(0x3A, 0x3A, 0x3C),
+    border: rgb(0x54, 0x54, 0x58),
+    text: rgb(0xF5, 0xF5, 0xF7),
+    text2: rgb(0xA1, 0xA1, 0xA6),
+    text3: rgb(0x80, 0x80, 0x86),
+    accent: rgb(0x0A, 0x84, 0xFF),
+    accent_hover: rgb(0x3A, 0x9B, 0xFF),
+    accent_pressed: rgb(0x00, 0x6A, 0xD8),
+    accent_soft: rgb(0x12, 0x36, 0x5E),
+    accent_soft_hi: rgb(0x1D, 0x49, 0x75),
+    on_accent: Color32::WHITE,
+    danger: rgb(0xFF, 0x45, 0x3A),
+    danger_hover: rgb(0xFF, 0x69, 0x61),
+    danger_pressed: rgb(0xB8, 0x2A, 0x22),
+    danger_soft: rgb(0x3E, 0x20, 0x1E),
+    danger_soft_hover: rgb(0x4D, 0x28, 0x25),
+    danger_soft_pressed: rgb(0x5A, 0x2E, 0x2A),
+    ok: rgb(0x30, 0xD1, 0x58),
+    warn: rgb(0xFF, 0x9F, 0x0A),
+    warn_soft: rgb(0x3E, 0x2F, 0x14),
+    field_bg: rgb(0x1C, 0x1C, 0x1E),
+    field_soft: rgb(0x3A, 0x3A, 0x3C),
+    toast_bg: rgb(0x3A, 0x3A, 0x3C),
+    sidebar_bg: rgba(0x28, 0x28, 0x2A, 0xE6),
+    toolbar_bg: rgba(0x28, 0x28, 0x2A, 0xEE),
+    list_bg: rgb(0x23, 0x23, 0x25),
+    subtle_surface: rgb(0x32, 0x32, 0x35),
+    info_text: rgb(0x8C, 0xC4, 0xFF),
+    error_text: rgb(0xFF, 0xA8, 0xA2),
+    tag_text: rgb(0x8C, 0xC4, 0xFF),
+    disabled_fill: rgb(0x3A, 0x3A, 0x3C),
+    disabled_soft_fill: rgb(0x33, 0x33, 0x35),
+    disabled_fg: rgb(0x6E, 0x6E, 0x73),
+    secondary_hover: rgb(0x3A, 0x3A, 0x3C),
+    secondary_pressed: rgb(0x48, 0x48, 0x4A),
+    control_track: rgb(0x3A, 0x3A, 0x3C),
+    toggle_off: rgb(0x48, 0x48, 0x4A),
+    toggle_off_knob: Color32::WHITE,
+    toggle_on_knob: Color32::WHITE,
+    checkbox_border: rgb(0x6E, 0x6E, 0x73),
+    overlay: Color32::WHITE,
+    backdrop: [
+        rgb(0x4A, 0x8D, 0xFF),
+        rgb(0x8A, 0x6D, 0xFF),
+        rgb(0x3F, 0xBF, 0xD4),
+    ],
+    backdrop_alpha: 5,
+    selection_bg: rgba(10, 132, 255, 95),
+    hover_bg: rgb(0x3A, 0x3A, 0x3C),
+    active_bg: rgb(0x48, 0x48, 0x4A),
+    shadow_alpha: 110,
+    popup_shadow_alpha: 90,
+};
+
+/// 黑金（取自应用图标：炭黑底 + 香槟金；暗色型主题）
+pub static GOLD: Palette = Palette {
+    key: "gold",
+    name: "黑金",
+    hint: "炭黑底 + 香槟金强调色，沉稳有质感",
+    dark: true,
+    window_bg: rgb(0x0E, 0x0D, 0x0F),
+    card: rgb(0x1B, 0x19, 0x17),
+    sep: rgb(0x2E, 0x2A, 0x24),
+    border: rgb(0x4E, 0x44, 0x32),
+    text: rgb(0xF5, 0xEF, 0xE2),
+    text2: rgb(0xB8, 0xAC, 0x95),
+    text3: rgb(0x8F, 0x86, 0x74),
+    accent: rgb(0xD4, 0xAF, 0x6A),
+    accent_hover: rgb(0xE2, 0xC2, 0x7F),
+    accent_pressed: rgb(0xB8, 0x94, 0x5A),
+    accent_soft: rgb(0x3A, 0x2F, 0x1C),
+    accent_soft_hi: rgb(0x4D, 0x3F, 0x24),
+    on_accent: rgb(0x1A, 0x14, 0x08),
+    danger: rgb(0xFF, 0x45, 0x3A),
+    danger_hover: rgb(0xFF, 0x69, 0x61),
+    danger_pressed: rgb(0xB8, 0x2A, 0x22),
+    danger_soft: rgb(0x3E, 0x20, 0x1E),
+    danger_soft_hover: rgb(0x4D, 0x28, 0x25),
+    danger_soft_pressed: rgb(0x5A, 0x2E, 0x2A),
+    ok: rgb(0x34, 0xC7, 0x59),
+    warn: rgb(0xF0, 0xA6, 0x3A),
+    warn_soft: rgb(0x3A, 0x2E, 0x18),
+    field_bg: rgb(0x12, 0x11, 0x10),
+    field_soft: rgb(0x2B, 0x27, 0x21),
+    toast_bg: rgb(0x2E, 0x27, 0x1C),
+    sidebar_bg: rgba(0x14, 0x12, 0x11, 0xE6),
+    toolbar_bg: rgba(0x17, 0x15, 0x13, 0xF0),
+    list_bg: rgb(0x12, 0x11, 0x14),
+    subtle_surface: rgb(0x24, 0x21, 0x1D),
+    info_text: rgb(0xE6, 0xC6, 0x84),
+    error_text: rgb(0xFF, 0xA8, 0xA2),
+    tag_text: rgb(0xE6, 0xC6, 0x84),
+    disabled_fill: rgb(0x2A, 0x26, 0x21),
+    disabled_soft_fill: rgb(0x20, 0x1E, 0x1B),
+    disabled_fg: rgb(0x7A, 0x72, 0x63),
+    secondary_hover: rgb(0x2A, 0x25, 0x1E),
+    secondary_pressed: rgb(0x36, 0x30, 0x26),
+    control_track: rgb(0x2A, 0x26, 0x20),
+    toggle_off: rgb(0x4A, 0x43, 0x36),
+    toggle_off_knob: rgb(0xE8, 0xDF, 0xCB),
+    toggle_on_knob: rgb(0x1A, 0x14, 0x08),
+    checkbox_border: rgb(0x75, 0x6A, 0x54),
+    overlay: rgb(0xD9, 0xB8, 0x78),
+    backdrop: [
+        rgb(0xC9, 0xA2, 0x5A),
+        rgb(0x8A, 0x5A, 0x2B),
+        rgb(0xE0, 0xB8, 0x6A),
+    ],
+    backdrop_alpha: 7,
+    selection_bg: rgba(212, 175, 106, 80),
+    hover_bg: rgb(0x2A, 0x25, 0x1E),
+    active_bg: rgb(0x36, 0x30, 0x26),
+    shadow_alpha: 140,
+    popup_shadow_alpha: 110,
+};
+
+/// 全部可选主题（设置里的「外观主题」按此顺序生成，新增主题加一项即可）
+pub static THEMES: &[&Palette] = &[&LIGHT, &DARK, &GOLD];
+
+/// 「跟随系统」在 config.json 里的值（也是缺省值）
+pub const SYSTEM_KEY: &str = "system";
+/// 设置里「跟随系统」选项的显示名
+pub const SYSTEM_LABEL: &str = "跟随系统";
+const SYSTEM_HINT: &str = "随系统自动切换浅色 / 深色";
+
+/// 当前生效色板在 `THEMES` 中的下标
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+/// 用户选择：-1 = 跟随系统，否则为 `THEMES` 下标
+static PREFERENCE: AtomicI8 = AtomicI8::new(-1);
+
+/// 当前生效的主题色板
+pub fn active() -> &'static Palette {
+    let i = ACTIVE.load(Ordering::Relaxed).min(THEMES.len() - 1);
+    THEMES[i]
+}
+
+/// 全部可选主题
+pub fn themes() -> &'static [&'static Palette] {
+    THEMES
+}
+
+/// 当前是否处于深色型主题（浅色 / 深色 / 黑金都按 `Palette::dark` 判定）
 pub fn is_dark() -> bool {
-    DARK_MODE.load(Ordering::Relaxed)
+    active().dark
 }
 
-/// 设置当前外观；返回是否发生变化
+/// 按 key 归一化配置值：未知或空值回落到「跟随系统」
+fn normalize_key(key: &str) -> &'static str {
+    let k = key.trim();
+    for p in THEMES {
+        if p.key.eq_ignore_ascii_case(k) {
+            return p.key;
+        }
+    }
+    SYSTEM_KEY
+}
+
+/// 当前用户选择（配置里保存的 key）
+pub fn appearance_key() -> &'static str {
+    match PREFERENCE.load(Ordering::Relaxed) {
+        i if i >= 0 => THEMES[(i as usize).min(THEMES.len() - 1)].key,
+        _ => SYSTEM_KEY,
+    }
+}
+
+/// 某个外观选项的一行说明（设置页用）
+pub fn appearance_hint(key: &str) -> &'static str {
+    let k = normalize_key(key);
+    THEMES
+        .iter()
+        .find(|p| p.key == k)
+        .map(|p| p.hint)
+        .unwrap_or(SYSTEM_HINT)
+}
+
+/// 设置某个外观选项：立即切换调色板、egui 主题槽并重建控件样式
+pub fn apply_appearance(ctx: &egui::Context, key: &str) {
+    let k = normalize_key(key);
+    let pref = THEMES.iter().position(|p| p.key == k);
+    PREFERENCE.store(pref.map(|i| i as i8).unwrap_or(-1), Ordering::Relaxed);
+    match pref {
+        Some(i) => {
+            let pal = THEMES[i];
+            ctx.set_theme(if pal.dark {
+                egui::ThemePreference::Dark
+            } else {
+                egui::ThemePreference::Light
+            });
+            ACTIVE.store(i, Ordering::Relaxed);
+            install_styles(ctx, pal);
+        }
+        None => {
+            ctx.set_theme(egui::ThemePreference::System);
+            let pal = system_palette(ctx);
+            ACTIVE.store(palette_index(pal), Ordering::Relaxed);
+            install_styles(ctx, pal);
+        }
+    }
+}
+
+/// 跟随系统时按 egui 解析出的当前主题选色板
+fn system_palette(ctx: &egui::Context) -> &'static Palette {
+    if ctx.theme() == egui::Theme::Dark || ctx.system_theme() == Some(egui::Theme::Dark) {
+        &DARK
+    } else {
+        &LIGHT
+    }
+}
+
+fn palette_index(pal: &Palette) -> usize {
+    THEMES
+        .iter()
+        .position(|p| std::ptr::eq(*p, pal))
+        .unwrap_or(0)
+}
+
+/// 直接切换深浅色板（「跟随系统」状态被清除，后续 `sync_system_theme` 按 egui 当前主题走）
 pub fn set_dark_mode(dark: bool) -> bool {
-    DARK_MODE.swap(dark, Ordering::Relaxed) != dark
+    PREFERENCE.store(-1, Ordering::Relaxed);
+    let idx = if dark { 1 } else { 0 };
+    ACTIVE.swap(idx, Ordering::Relaxed) != idx
 }
 
-/// 跟随系统外观：读取 egui 解析出的当前主题（系统主题变化时 winit 会发 ThemeChanged），同步配色状态
+/// 跟随系统外观：按用户偏好（跟随系统 / 指定主题）与系统主题同步当前色板；
+/// 色板变化时重建控件样式。返回是否发生变化
 pub fn sync_system_theme(ctx: &egui::Context) -> bool {
-    set_dark_mode(ctx.theme() == egui::Theme::Dark)
+    let pal: &'static Palette = match PREFERENCE.load(Ordering::Relaxed) {
+        i if i >= 0 => THEMES[(i as usize).min(THEMES.len() - 1)],
+        _ => system_palette(ctx),
+    };
+    let idx = palette_index(pal);
+    if ACTIVE.swap(idx, Ordering::Relaxed) != idx {
+        install_styles(ctx, pal);
+        true
+    } else {
+        false
+    }
 }
 
-/// 按当前外观在浅色 / 深色值之间取值
+/// 按当前外观在两色之间取值（用于不区分主题的细节；只区分深浅时使用）
 pub fn adapt(light: Color32, dark: Color32) -> Color32 {
     if is_dark() { dark } else { light }
 }
 
-/// 半透明叠加色：浅色底用黑、深色底用白（悬停 / 按下 / 分隔线）
+/// 半透明叠加色：基色取当前主题的 `overlay`（浅色底黑、深色底白、黑金暖金）
 pub fn overlay(alpha: u8) -> Color32 {
-    if is_dark() {
-        Color32::from_white_alpha(alpha)
-    } else {
-        Color32::from_black_alpha(alpha)
-    }
+    let o = active().overlay;
+    Color32::from_rgba_unmultiplied(o.r(), o.g(), o.b(), alpha)
 }
 
 /// 窗口背景（windowBackground）
 pub fn window_bg() -> Color32 {
-    self::adapt(Color32::from_rgb(0xF5, 0xF5, 0xF7), Color32::from_rgb(0x1E, 0x1E, 0x20))
+    active().window_bg
 }
 /// 卡片 / 弹窗底色（elevated surface）
 pub fn card() -> Color32 {
-    self::adapt(Color32::WHITE, Color32::from_rgb(0x2C, 0x2C, 0x2E))
+    active().card
 }
 /// 分隔线（separator，发丝线）
 pub fn sep() -> Color32 {
-    self::adapt(Color32::from_rgb(0xE5, 0xE5, 0xEA), Color32::from_rgb(0x3A, 0x3A, 0x3C))
+    active().sep
 }
 /// 控件描边
 pub fn border() -> Color32 {
-    self::adapt(Color32::from_rgb(0xD1, 0xD1, 0xD6), Color32::from_rgb(0x54, 0x54, 0x58))
+    active().border
 }
 /// 主文本（label）
 pub fn text() -> Color32 {
-    self::adapt(Color32::from_rgb(0x1D, 0x1D, 0x1F), Color32::from_rgb(0xF5, 0xF5, 0xF7))
+    active().text
 }
 /// 次级文本（secondaryLabel）
 pub fn text2() -> Color32 {
-    self::adapt(Color32::from_rgb(0x6E, 0x6E, 0x73), Color32::from_rgb(0xA1, 0xA1, 0xA6))
+    active().text2
 }
 /// 三级文本 / 占位符（tertiaryLabel）
 pub fn text3() -> Color32 {
-    self::adapt(Color32::from_rgb(0x8E, 0x8E, 0x93), Color32::from_rgb(0x80, 0x80, 0x86))
+    active().text3
 }
-/// 系统强调色（systemBlue）
+/// 系统强调色（黑金主题为香槟金）
 pub fn accent() -> Color32 {
-    self::adapt(Color32::from_rgb(0x00, 0x7A, 0xFF), Color32::from_rgb(0x0A, 0x84, 0xFF))
+    active().accent
 }
 pub fn accent_hover() -> Color32 {
-    self::adapt(Color32::from_rgb(0x1A, 0x88, 0xFF), Color32::from_rgb(0x3A, 0x9B, 0xFF))
+    active().accent_hover
 }
 pub fn accent_pressed() -> Color32 {
-    self::adapt(Color32::from_rgb(0x00, 0x62, 0xCC), Color32::from_rgb(0x00, 0x6A, 0xD8))
+    active().accent_pressed
 }
 /// 强调色淡底（选中态 / 信息条 / 标签）
 pub fn accent_soft() -> Color32 {
-    self::adapt(Color32::from_rgb(0xE8, 0xF2, 0xFF), Color32::from_rgb(0x12, 0x36, 0x5E))
+    active().accent_soft
 }
 /// 强调色半透明（聚焦光晕 / 描边）
 pub fn accent_tint(alpha: u8) -> Color32 {
@@ -103,109 +482,118 @@ pub fn accent_tint(alpha: u8) -> Color32 {
 }
 /// 强调淡底上的圆形图标底（悬停时比底色更亮一档）
 pub fn accent_soft_hi() -> Color32 {
-    self::adapt(Color32::WHITE, Color32::from_rgb(0x1D, 0x49, 0x75))
+    active().accent_soft_hi
+}
+/// 强调色实心底（主按钮 / 选中行）上的文字与图标色（黑金主题为深色）
+pub fn on_accent() -> Color32 {
+    active().on_accent
+}
+/// 强调色实心底上的半透明文字 / 图标色
+pub fn on_accent_alpha(alpha: u8) -> Color32 {
+    let c = on_accent();
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
 }
 /// systemRed（破坏性操作 / 错误）
 pub fn danger() -> Color32 {
-    self::adapt(Color32::from_rgb(0xFF, 0x3B, 0x30), Color32::from_rgb(0xFF, 0x45, 0x3A))
+    active().danger
 }
 pub fn danger_hover() -> Color32 {
-    self::adapt(Color32::from_rgb(0xFF, 0x52, 0x48), Color32::from_rgb(0xFF, 0x69, 0x61))
+    active().danger_hover
 }
 pub fn danger_pressed() -> Color32 {
-    self::adapt(Color32::from_rgb(0xD7, 0x00, 0x15), Color32::from_rgb(0xB8, 0x2A, 0x22))
+    active().danger_pressed
 }
 pub fn danger_soft() -> Color32 {
-    self::adapt(Color32::from_rgb(0xFF, 0xEE, 0xED), Color32::from_rgb(0x3E, 0x20, 0x1E))
+    active().danger_soft
 }
 pub fn danger_soft_hover() -> Color32 {
-    self::adapt(Color32::from_rgb(0xFF, 0xE4, 0xE2), Color32::from_rgb(0x4D, 0x28, 0x25))
+    active().danger_soft_hover
 }
 pub fn danger_soft_pressed() -> Color32 {
-    self::adapt(Color32::from_rgb(0xFF, 0xDC, 0xD9), Color32::from_rgb(0x5A, 0x2E, 0x2A))
+    active().danger_soft_pressed
 }
 /// systemGreen / systemOrange
 pub fn ok() -> Color32 {
-    self::adapt(Color32::from_rgb(0x34, 0xC7, 0x59), Color32::from_rgb(0x30, 0xD1, 0x58))
+    active().ok
 }
 pub fn warn() -> Color32 {
-    self::adapt(Color32::from_rgb(0xFF, 0x95, 0x00), Color32::from_rgb(0xFF, 0x9F, 0x0A))
+    active().warn
 }
 pub fn warn_soft() -> Color32 {
-    self::adapt(Color32::from_rgb(0xFF, 0xF5, 0xE3), Color32::from_rgb(0x3E, 0x2F, 0x14))
+    active().warn_soft
 }
 /// 文本输入框底色
 pub fn field_bg() -> Color32 {
-    self::adapt(Color32::WHITE, Color32::from_rgb(0x1C, 0x1C, 0x1E))
+    active().field_bg
 }
 /// 侧栏内联搜索框底色（半透明灰）
 pub fn field_soft() -> Color32 {
-    self::adapt(Color32::from_rgb(0xE9, 0xE9, 0xEE), Color32::from_rgb(0x3A, 0x3A, 0x3C))
+    active().field_soft
 }
 /// 提示条（toast）底色
 pub fn toast_bg() -> Color32 {
-    self::adapt(Color32::from_rgb(0x2C, 0x2C, 0x2E), Color32::from_rgb(0x3A, 0x3A, 0x3C))
+    active().toast_bg
 }
 /// 侧栏毛玻璃底（半透明，透出底层色晕）
 pub fn sidebar_bg() -> Color32 {
-    self::adapt(
-        Color32::from_rgba_unmultiplied(0xF3, 0xF3, 0xF7, 0xDC),
-        Color32::from_rgba_unmultiplied(0x28, 0x28, 0x2A, 0xE6),
-    )
+    active().sidebar_bg
 }
 /// 顶部工具栏半透明底
 pub fn toolbar_bg() -> Color32 {
-    self::adapt(
-        Color32::from_rgba_unmultiplied(0xF7, 0xF7, 0xFA, 0xE6),
-        Color32::from_rgba_unmultiplied(0x28, 0x28, 0x2A, 0xEE),
-    )
+    active().toolbar_bg
 }
 /// 条目列表列底色
 pub fn list_bg() -> Color32 {
-    self::adapt(Color32::from_rgb(0xFB, 0xFB, 0xFD), Color32::from_rgb(0x23, 0x23, 0x25))
+    active().list_bg
 }
 /// 次级表面（候选卡片等，比卡片略深 / 略浅一档）
 pub fn subtle_surface() -> Color32 {
-    self::adapt(Color32::from_rgb(0xF7, 0xF7, 0xFA), Color32::from_rgb(0x32, 0x32, 0x35))
+    active().subtle_surface
 }
 /// 信息条文字
 pub fn info_text() -> Color32 {
-    self::adapt(Color32::from_rgb(0x0A, 0x4A, 0x99), Color32::from_rgb(0x8C, 0xC4, 0xFF))
+    active().info_text
 }
 /// 错误条文字
 pub fn error_text() -> Color32 {
-    self::adapt(Color32::from_rgb(0xB3, 0x26, 0x1E), Color32::from_rgb(0xFF, 0xA8, 0xA2))
+    active().error_text
 }
 /// 标签胶囊文字
 pub fn tag_text() -> Color32 {
-    self::adapt(Color32::from_rgb(0x0A, 0x5B, 0xC2), Color32::from_rgb(0x8C, 0xC4, 0xFF))
+    active().tag_text
 }
 /// 禁用态控件底色 / 文字
 fn disabled_fill() -> Color32 {
-    self::adapt(Color32::from_rgb(0xE9, 0xE9, 0xEE), Color32::from_rgb(0x3A, 0x3A, 0x3C))
+    active().disabled_fill
 }
 fn disabled_soft_fill() -> Color32 {
-    self::adapt(Color32::from_rgb(0xF5, 0xF5, 0xF7), Color32::from_rgb(0x33, 0x33, 0x35))
+    active().disabled_soft_fill
 }
 fn disabled_fg() -> Color32 {
-    self::adapt(Color32::from_rgb(0xA8, 0xA8, 0xAE), Color32::from_rgb(0x6E, 0x6E, 0x73))
+    active().disabled_fg
 }
 /// 普通按钮悬停 / 按下底色
 fn secondary_hover() -> Color32 {
-    self::adapt(Color32::from_rgb(0xF6, 0xF6, 0xF8), Color32::from_rgb(0x3A, 0x3A, 0x3C))
+    active().secondary_hover
 }
 fn secondary_pressed() -> Color32 {
-    self::adapt(Color32::from_rgb(0xE4, 0xE4, 0xEA), Color32::from_rgb(0x48, 0x48, 0x4A))
+    active().secondary_pressed
 }
 /// 开关关闭态轨道 / 复选框描边 / 分段控件轨道
 fn control_track() -> Color32 {
-    self::adapt(Color32::from_rgb(0xE4, 0xE4, 0xEA), Color32::from_rgb(0x3A, 0x3A, 0x3C))
+    active().control_track
 }
 fn toggle_off() -> Color32 {
-    self::adapt(Color32::from_rgb(0xE3, 0xE3, 0xE8), Color32::from_rgb(0x48, 0x48, 0x4A))
+    active().toggle_off
+}
+fn toggle_off_knob() -> Color32 {
+    active().toggle_off_knob
+}
+fn toggle_on_knob() -> Color32 {
+    active().toggle_on_knob
 }
 fn checkbox_border() -> Color32 {
-    self::adapt(Color32::from_rgb(0xBC, 0xBC, 0xC2), Color32::from_rgb(0x6E, 0x6E, 0x73))
+    active().checkbox_border
 }
 
 // ============================ 字体族 ============================
@@ -236,21 +624,34 @@ pub fn mono(size: f32) -> FontId {
     FontId::monospace(size)
 }
 
-/// 应用主题：安装字体、跟随系统浅色 / 深色外观、设置 macOS 风格度量
+/// 应用主题：安装字体、按用户偏好与系统主题初始化外观、设置 macOS 风格度量
 pub fn apply(ctx: &egui::Context) {
     install_fonts(ctx);
     // 跟随系统外观：winit 会在系统切换深浅色时发送 ThemeChanged，egui 据此更新当前主题
     ctx.set_theme(egui::ThemePreference::System);
     // 系统主题暂时不可得时回退浅色（egui 默认回退深色，会让首帧不可预期）
     ctx.options_mut(|o| o.fallback_theme = egui::Theme::Light);
-    let dark_now = ctx
-        .system_theme()
-        .map(|t| t == egui::Theme::Dark)
-        .unwrap_or(false);
-    set_dark_mode(dark_now);
-    for (theme, dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
+    let pal: &'static Palette = match PREFERENCE.load(Ordering::Relaxed) {
+        i if i >= 0 => THEMES[(i as usize).min(THEMES.len() - 1)],
+        _ => system_palette(ctx),
+    };
+    ACTIVE.store(palette_index(pal), Ordering::Relaxed);
+    install_styles(ctx, pal);
+}
+
+/// 把色板写进 egui 的浅色 / 深色两个样式槽。
+/// 浅色 / 深色两套是「跟随系统」的一对，各槽各用其一；其它主题（黑金等）两槽都用同一套。
+fn install_styles(ctx: &egui::Context, pal: &'static Palette) {
+    let is_system_pair =
+        std::ptr::eq(pal, &LIGHT as *const Palette) || std::ptr::eq(pal, &DARK as *const Palette);
+    for (theme, slot_dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
+        let slot_pal: &'static Palette = if is_system_pair {
+            if slot_dark { &DARK } else { &LIGHT }
+        } else {
+            pal
+        };
         ctx.style_mut_of(theme, |style| {
-            style.visuals = build_visuals(dark);
+            style.visuals = build_visuals_for(slot_pal);
             style.spacing.item_spacing = vec2(8.0, 6.0);
             style.spacing.button_padding = vec2(12.0, 6.0);
             style.spacing.interact_size.y = 30.0;
@@ -276,74 +677,34 @@ pub fn apply(ctx: &egui::Context) {
     }
 }
 
-fn build_visuals(dark: bool) -> Visuals {
-    let pick = |l: Color32, d: Color32| if dark { d } else { l };
-    let mut v = if dark { Visuals::dark() } else { Visuals::light() };
-    let text = pick(
-        Color32::from_rgb(0x1D, 0x1D, 0x1F),
-        Color32::from_rgb(0xF5, 0xF5, 0xF7),
-    );
-    let sep = pick(
-        Color32::from_rgb(0xE5, 0xE5, 0xEA),
-        Color32::from_rgb(0x3A, 0x3A, 0x3C),
-    );
-    let border = pick(
-        Color32::from_rgb(0xD1, 0xD1, 0xD6),
-        Color32::from_rgb(0x54, 0x54, 0x58),
-    );
-    let card = pick(Color32::WHITE, Color32::from_rgb(0x2C, 0x2C, 0x2E));
-    let accent = pick(
-        Color32::from_rgb(0x00, 0x7A, 0xFF),
-        Color32::from_rgb(0x0A, 0x84, 0xFF),
-    );
-    let hover_bg = pick(
-        Color32::from_rgb(0xF2, 0xF2, 0xF7),
-        Color32::from_rgb(0x3A, 0x3A, 0x3C),
-    );
-    let active_bg = pick(
-        Color32::from_rgb(0xE6, 0xE6, 0xEC),
-        Color32::from_rgb(0x48, 0x48, 0x4A),
-    );
-    v.override_text_color = Some(text);
-    v.panel_fill = pick(
-        Color32::from_rgb(0xF5, 0xF5, 0xF7),
-        Color32::from_rgb(0x1E, 0x1E, 0x20),
-    );
-    v.window_fill = card;
-    v.window_stroke = Stroke::new(1.0, sep);
+/// egui 自带控件（输入框 / 滚动条 / 菜单等）的 `Visuals`，完全由色板决定
+fn build_visuals_for(pal: &Palette) -> Visuals {
+    let mut v = if pal.dark { Visuals::dark() } else { Visuals::light() };
+    v.override_text_color = Some(pal.text);
+    v.panel_fill = pal.window_bg;
+    v.window_fill = pal.card;
+    v.window_stroke = Stroke::new(1.0, pal.sep);
     v.window_corner_radius = CornerRadius::same(12);
     v.window_shadow = Shadow {
         offset: [0, 12],
         blur: 32,
         spread: 0,
-        color: Color32::from_black_alpha(if dark { 110 } else { 70 }),
+        color: Color32::from_black_alpha(pal.shadow_alpha),
     };
     v.menu_corner_radius = CornerRadius::same(8);
     v.popup_shadow = Shadow {
         offset: [0, 6],
         blur: 22,
         spread: 0,
-        color: Color32::from_black_alpha(if dark { 90 } else { 45 }),
+        color: Color32::from_black_alpha(pal.popup_shadow_alpha),
     };
-    v.extreme_bg_color = pick(Color32::WHITE, Color32::from_rgb(0x1C, 0x1C, 0x1E));
-    v.faint_bg_color = pick(
-        Color32::from_rgb(0xF2, 0xF2, 0xF7),
-        Color32::from_rgb(0x23, 0x23, 0x25),
-    );
-    v.hyperlink_color = accent;
-    v.warn_fg_color = pick(
-        Color32::from_rgb(0xFF, 0x95, 0x00),
-        Color32::from_rgb(0xFF, 0x9F, 0x0A),
-    );
-    v.error_fg_color = pick(
-        Color32::from_rgb(0xFF, 0x3B, 0x30),
-        Color32::from_rgb(0xFF, 0x45, 0x3A),
-    );
-    v.selection.bg_fill = pick(
-        Color32::from_rgba_unmultiplied(0, 122, 255, 70),
-        Color32::from_rgba_unmultiplied(10, 132, 255, 95),
-    );
-    v.selection.stroke = Stroke::new(1.0, accent);
+    v.extreme_bg_color = pal.field_bg;
+    v.faint_bg_color = pal.list_bg;
+    v.hyperlink_color = pal.accent;
+    v.warn_fg_color = pal.warn;
+    v.error_fg_color = pal.danger;
+    v.selection.bg_fill = pal.selection_bg;
+    v.selection.stroke = Stroke::new(1.0, pal.accent);
 
     let w = &mut v.widgets;
     for state in [
@@ -355,25 +716,88 @@ fn build_visuals(dark: bool) -> Visuals {
     ] {
         state.corner_radius = CornerRadius::same(7);
     }
-    w.noninteractive.bg_stroke = Stroke::new(1.0, sep);
-    w.noninteractive.fg_stroke = Stroke::new(1.0, text);
-    w.inactive.bg_fill = card;
-    w.inactive.weak_bg_fill = card;
-    w.inactive.bg_stroke = Stroke::new(1.0, border);
-    w.inactive.fg_stroke = Stroke::new(1.0, text);
-    w.hovered.bg_fill = hover_bg;
-    w.hovered.weak_bg_fill = hover_bg;
-    w.hovered.bg_stroke = Stroke::new(1.0, border);
-    w.hovered.fg_stroke = Stroke::new(1.0, text);
-    w.active.bg_fill = active_bg;
-    w.active.weak_bg_fill = active_bg;
-    w.active.bg_stroke = Stroke::new(1.0, border);
-    w.active.fg_stroke = Stroke::new(1.0, text);
-    w.open.bg_fill = hover_bg;
-    w.open.weak_bg_fill = hover_bg;
-    w.open.bg_stroke = Stroke::new(1.0, border);
-    w.open.fg_stroke = Stroke::new(1.0, text);
+    w.noninteractive.bg_stroke = Stroke::new(1.0, pal.sep);
+    w.noninteractive.fg_stroke = Stroke::new(1.0, pal.text);
+    w.inactive.bg_fill = pal.card;
+    w.inactive.weak_bg_fill = pal.card;
+    w.inactive.bg_stroke = Stroke::new(1.0, pal.border);
+    w.inactive.fg_stroke = Stroke::new(1.0, pal.text);
+    w.hovered.bg_fill = pal.hover_bg;
+    w.hovered.weak_bg_fill = pal.hover_bg;
+    w.hovered.bg_stroke = Stroke::new(1.0, pal.border);
+    w.hovered.fg_stroke = Stroke::new(1.0, pal.text);
+    w.active.bg_fill = pal.active_bg;
+    w.active.weak_bg_fill = pal.active_bg;
+    w.active.bg_stroke = Stroke::new(1.0, pal.border);
+    w.active.fg_stroke = Stroke::new(1.0, pal.text);
+    w.open.bg_fill = pal.hover_bg;
+    w.open.weak_bg_fill = pal.hover_bg;
+    w.open.bg_stroke = Stroke::new(1.0, pal.border);
+    w.open.fg_stroke = Stroke::new(1.0, pal.text);
     v
+}
+
+/// 浅色 / 深色两套内置色板的 `Visuals`（测试用）
+#[cfg(test)]
+fn build_visuals(dark: bool) -> Visuals {
+    build_visuals_for(if dark { &DARK } else { &LIGHT })
+}
+
+/// 设置里的「外观主题」选择行（选项按 `THEMES` 表生成，新增主题自动出现）+ 当前主题的一行说明。
+/// 切换后立即生效；返回 true 表示用户改了选择（调用方负责保存配置）。
+pub fn appearance_picker(ui: &mut Ui, current_key: &mut String) -> bool {
+    let keys: Vec<&'static str> = std::iter::once(SYSTEM_KEY)
+        .chain(THEMES.iter().map(|p| p.key))
+        .collect();
+    let mut labels: Vec<&str> = vec![SYSTEM_LABEL];
+    labels.extend(THEMES.iter().map(|p| p.name));
+    let mut sel = keys
+        .iter()
+        .position(|k| *k == normalize_key(current_key))
+        .unwrap_or(0);
+    let mut changed = false;
+    // 主题多了以后一行放不下时，改成分段控件另起一行（左对齐），避免溢出卡片
+    let title = "外观主题";
+    let title_w = text_size(ui, title, medium(13.0)).x + 12.0;
+    let fits_one_row = ui.available_width() >= title_w + segmented_width(ui, &labels);
+    if fits_one_row {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(title)
+                    .font(medium(13.0))
+                    .color(self::text()),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if segmented(ui, &labels, &mut sel) {
+                    changed = true;
+                }
+            });
+        });
+    } else {
+        ui.label(
+            egui::RichText::new(title)
+                .font(medium(13.0))
+                .color(self::text()),
+        );
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if segmented(ui, &labels, &mut sel) {
+                changed = true;
+            }
+        });
+    }
+    if changed {
+        let key = keys[sel];
+        *current_key = key.to_owned();
+        apply_appearance(ui.ctx(), key);
+    }
+    ui.add_space(2.0);
+    ui.label(
+        egui::RichText::new(appearance_hint(current_key))
+            .font(regular(11.5))
+            .color(self::text2()),
+    );
+    changed
 }
 
 /// 在系统字体目录中查找指定字体文件。
@@ -951,23 +1375,14 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 
 /// 窗口底色 + 柔和色晕（macOS 桌面壁纸透出的色彩，让半透明侧栏有层次感）
 pub fn paint_backdrop(painter: &Painter, rect: Rect) {
-    painter.rect_filled(rect, 0.0, self::window_bg());
+    let pal = self::active();
+    painter.rect_filled(rect, 0.0, pal.window_bg);
+    let [c1, c2, c3] = pal.backdrop;
+    let alpha = pal.backdrop_alpha;
     let blobs: [(Pos2, f32, Color32); 3] = [
-        (
-            pos2(rect.right() - 60.0, rect.top() - 80.0),
-            640.0,
-            Color32::from_rgb(0x4A, 0x8D, 0xFF),
-        ),
-        (
-            pos2(rect.left() + 10.0, rect.bottom() + 80.0),
-            560.0,
-            Color32::from_rgb(0x8A, 0x6D, 0xFF),
-        ),
-        (
-            pos2(rect.right() - 360.0, rect.bottom() + 140.0),
-            520.0,
-            Color32::from_rgb(0x3F, 0xBF, 0xD4),
-        ),
+        (pos2(rect.right() - 60.0, rect.top() - 80.0), 640.0, c1),
+        (pos2(rect.left() + 10.0, rect.bottom() + 80.0), 560.0, c2),
+        (pos2(rect.right() - 360.0, rect.bottom() + 140.0), 520.0, c3),
     ];
     for (c, r, col) in blobs {
         // 多层低透明度同心圆叠出柔和的径向渐变
@@ -976,7 +1391,7 @@ pub fn paint_backdrop(painter: &Painter, rect: Rect) {
             painter.circle_filled(
                 c,
                 r * k,
-                Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 5),
+                Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), alpha),
             );
         }
     }
@@ -1112,7 +1527,7 @@ pub fn btn_ex(
                     self::accent()
                 },
                 Color32::TRANSPARENT,
-                Color32::WHITE,
+                self::on_accent(),
             ),
             BtnKind::Danger => (
                 if down {
@@ -1296,7 +1711,11 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     let cx = egui::lerp((rect.left() + 11.0)..=(rect.right() - 11.0), t);
     let cy = rect.center().y;
     painter.circle_filled(pos2(cx, cy + 1.0), r, Color32::from_black_alpha(36));
-    painter.circle_filled(pos2(cx, cy), r, Color32::WHITE);
+    painter.circle_filled(
+        pos2(cx, cy),
+        r,
+        mix(self::toggle_off_knob(), self::toggle_on_knob(), t),
+    );
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -1346,7 +1765,7 @@ pub fn checkbox(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
             pos2(c.x - 1.0, c.y + 2.6),
             pos2(c.x + 3.8, c.y - 2.6),
         ];
-        painter.add(Shape::line(pts, Stroke::new(1.9, Color32::WHITE)));
+        painter.add(Shape::line(pts, Stroke::new(1.9, self::on_accent())));
     } else {
         painter.rect_filled(box_rect, CornerRadius::same(4), self::card());
         painter.rect_stroke(
@@ -1838,9 +2257,14 @@ pub fn icon_rgba(px: u32) -> Option<(Vec<u8>, u32, u32)> {
 #[cfg(test)]
 mod appearance_tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// 主题状态是全局的：本模块测试串行执行，避免互相改写当前色板
+    static LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn appearance_follows_system_theme_and_switches_palette() {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // 浅色
         set_dark_mode(false);
         assert_eq!(window_bg(), Color32::from_rgb(0xF5, 0xF5, 0xF7));
@@ -1872,6 +2296,49 @@ mod appearance_tests {
         assert!(!is_dark(), "系统切回浅色时应切换回浅色调色板");
 
         // 还原默认浅色，避免影响其它测试
+        set_dark_mode(false);
+    }
+
+    #[test]
+    fn theme_registry_lists_gold_and_normalizes_keys() {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // 注册表包含黑金，新增主题只需加 Palette + 入表
+        assert!(themes().iter().any(|p| p.key == "gold" && p.name == "黑金"));
+        assert_eq!(normalize_key("GOLD"), "gold");
+        assert_eq!(normalize_key(""), SYSTEM_KEY);
+        assert_eq!(normalize_key("unknown-theme"), SYSTEM_KEY);
+        assert_eq!(appearance_hint("gold"), GOLD.hint);
+        assert_eq!(appearance_hint("system"), SYSTEM_HINT);
+
+        // 通过 apply_appearance 切到黑金：立即生效且为深色型主题
+        let ctx = egui::Context::default();
+        apply_appearance(&ctx, "gold");
+        assert_eq!(appearance_key(), "gold");
+        assert!(is_dark());
+        assert_eq!(active().key, "gold");
+        assert_eq!(window_bg(), Color32::from_rgb(0x0E, 0x0D, 0x0F));
+        assert_eq!(accent(), Color32::from_rgb(0xD4, 0xAF, 0x6A));
+        assert_eq!(
+            on_accent(),
+            Color32::from_rgb(0x1A, 0x14, 0x08),
+            "黑金主题的主按钮文字应为深色"
+        );
+        assert_eq!(
+            overlay(10),
+            Color32::from_rgba_unmultiplied(0xD9, 0xB8, 0x78, 10)
+        );
+        let v = build_visuals_for(&GOLD);
+        assert!(v.dark_mode);
+        assert_eq!(v.panel_fill, GOLD.window_bg);
+        assert_eq!(v.window_fill, GOLD.card);
+        // 三套主题的主色确实不同
+        let bgs: Vec<Color32> = themes().iter().map(|p| p.window_bg).collect();
+        assert_eq!(bgs.len(), 3);
+        assert!(bgs[0] != bgs[1] && bgs[1] != bgs[2] && bgs[0] != bgs[2]);
+
+        // 切回跟随系统
+        apply_appearance(&ctx, SYSTEM_KEY);
+        assert_eq!(appearance_key(), SYSTEM_KEY);
         set_dark_mode(false);
     }
 }
