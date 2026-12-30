@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "版本号（不带 v 前缀，需与 Cargo.toml / onepass.iss / build.ps1 一致，如 2.4.2）"
+        description: "版本号（不带 v 前缀，需与 Cargo.toml / onepass.iss / build.ps1 一致，如 2.4.3）"
         required: true
-        default: "2.4.2"
+        default: "2.4.3"
       prerelease:
         description: "标记为预发布（Pre-release）"
         type: boolean
@@ -81,6 +81,11 @@ jobs:
           if (-not (Test-Path "dist\onepass-portable.exe")) { throw "缺少 dist\onepass-portable.exe" }
           if (-not (Test-Path "dist\OnePass-Setup-$v.exe")) { throw "缺少 dist\OnePass-Setup-$v.exe" }
           Get-Item "dist\onepass-portable.exe", "dist\OnePass-Setup-$v.exe" | Select-Object Name, Length
+          # MSVC 静态 CRT：便携版不能依赖 VC++ 运行库（干净 Win11 没装 VCRUNTIME140.dll）
+          $ascii = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes("dist\onepass-portable.exe"))
+          foreach ($dll in @("VCRUNTIME140.dll", "VCRUNTIME140_1.dll", "MSVCP140.dll")) {
+            if ($ascii.Contains($dll)) { throw "onepass-portable.exe 依赖 $dll（需要 +crt-static 静态 CRT）" }
+          }
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -272,7 +277,7 @@ jobs:
             echo "登录更新服务器失败：$login" >&2
             exit 1
           fi
-          changelog="【v$v】修复设置中外观主题无法点击；界面字体改用系统原生字体（Win10 Segoe UI + 微软雅黑 UI，Win11 Segoe UI Variable，macOS SF Pro + 苹方），不再内嵌 Inter；外观主题仍支持 跟随系统 / 浅色 / 深色 / 黑金。"
+          changelog="【v$v】修复 Windows 上因缺少 VCRUNTIME140.dll 无法启动的问题（改用静态 CRT，不再依赖 VC++ 运行库）。"
           upload() {
             local app="$1" file="$2" name="$3"
             # 更新服务器只接受 .apk 后缀，上传时用 .apk 文件名
@@ -322,11 +327,9 @@ jobs:
           - **macOS**：\`OnePass.app.zip\`（解压得到 OnePass.app；首次打开如被 Gatekeeper 拦截，请右键 → 打开，或执行 \`xattr -cr OnePass.app\`）
 
           ### 本版要点
-          - **修复主题无法选择**：设置 → 外观的主题分段选择器可正常点击（修复 egui 作用域 id 冲突导致按钮无响应）
-          - **系统原生字体**：不再内嵌 Inter；Windows 10 用 Segoe UI + 微软雅黑 UI，Windows 11 用 Segoe UI Variable + 微软雅黑 UI，macOS 用 SF Pro + 苹方，Linux 用 Noto Sans / DejaVu + 思源黑体
-          - **文字更清晰**：字号统一取整数像素，微软雅黑改用系统 UI 字重（Microsoft YaHei UI），半粗小标题中文不再强制 Bold，减少小字号笔画发糊
-          - **沿用 v2.4.1**：外观主题「跟随系统 / 浅色 / 深色 / 黑金」即时切换、主题注册表可扩展、`docs/why-no-backend.md`
-          - 其余同 v2.4.0：更名为 OnePass、公开源码仓库、两步验证（TOTP）、应用内更新、Windows 窗口按钮、自动输入方案
+          - **修复启动报错**：Windows 上不再依赖 `VCRUNTIME140.dll`（MSVC 静态 CRT），干净的 Win10 / Win11 无需安装 VC++ 运行库即可直接运行
+          - **沿用 v2.4.2**：修复外观主题无法点击、改用系统原生字体（Win10 Segoe UI + 微软雅黑 UI，Win11 Segoe UI Variable + 微软雅黑 UI，macOS SF Pro + 苹方）、字号取整数像素
+          - 其余同 v2.4.1 / v2.4.0：外观主题「跟随系统 / 浅色 / 深色 / 黑金」、更名为 OnePass、公开源码仓库、两步验证（TOTP）、应用内更新、Windows 窗口按钮、自动输入方案
 
           完整说明见仓库 README 与 \`windows/README.md\`。
           EOF

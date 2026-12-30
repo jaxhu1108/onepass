@@ -1,6 +1,6 @@
 [package]
 name = "onepass"
-version = "2.4.2"
+version = "2.4.3"
 edition = "2024"
 description = "OnePass - 兼容 KeePass / MacPass (KDBX) 的 Windows 桌面密码管理器"
 authors = ["OnePass"]

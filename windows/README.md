@@ -34,7 +34,7 @@
 
 ### 安装包（推荐）
 
-运行 `OnePass-Setup-2.4.2.exe`：
+运行 `OnePass-Setup-2.4.3.exe`：
 
 1. 简体中文安装向导，默认安装到 `C:\Program Files\OnePass`（需要管理员权限）；
 2. 可选「创建桌面快捷方式」，并自动创建开始菜单快捷方式；
@@ -248,7 +248,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 cargo test
 cargo build --release
 $env:NODE_PATH = "E:\tools\resedit-tool\node_modules"
-node tools\inject_res.cjs target\release\onepass.exe assets\icon.ico 2.4.2.0
+node tools\inject_res.cjs target\release\onepass.exe assets\icon.ico 2.4.3.0
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\onepass.iss
 ```
 
@@ -316,6 +316,7 @@ macOS 版已实现核心能力：字体用系统苹方、`open -R` 定位文件�
 ```
 windows/
 ├── Cargo.toml / Cargo.lock
+├── .cargo/config.toml     MSVC 目标启用静态 CRT（+crt-static），不依赖系统 VCRUNTIME140.dll
 ├── assets/                 icon.png / icon.ico / icon-source.png
 ├── src/
 │   ├── main.rs             入口：单实例互斥体、无边框窗口、图标

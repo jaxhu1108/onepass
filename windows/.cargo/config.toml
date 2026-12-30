@@ -1,0 +1,4 @@
+# MSVC 目标使用静态 CRT：不依赖系统预装的 VCRUNTIME140.dll / VC++ 运行库，
+# 新装 Windows（尤其是 Win11 干净系统）直接双击即可运行。
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,13 +1,13 @@
 ; =====================================================================
 ;  OnePass 安装包脚本（Inno Setup 6.7+）
 ;  编译命令: ISCC.exe installer\onepass.iss
-;  产物:     dist\OnePass-Setup-2.4.2.exe
+;  产物:     dist\OnePass-Setup-2.4.3.exe
 ;  包含:     安装向导（简体中文）、开始菜单快捷方式、桌面快捷方式（可选）、
 ;            卸载入口（应用和功能 / 开始菜单）、卸载时清理空目录
 ; =====================================================================
 
 #define MyAppName "OnePass"
-#define MyAppVersion "2.4.2"
+#define MyAppVersion "2.4.3"
 #define MyAppPublisher "OnePass"
 #define MyAppExeName "onepass.exe"
 ; 固定 AppId（GUID），保证升级安装能正确覆盖旧版本
@@ -19,7 +19,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-VersionInfoVersion=2.4.2.0
+VersionInfoVersion=2.4.3.0
 VersionInfoDescription=OnePass 安装程序
 VersionInfoProductName={#MyAppName}
 DefaultDirName={autopf}\{#MyAppName}
